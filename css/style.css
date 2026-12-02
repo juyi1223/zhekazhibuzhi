@@ -1,0 +1,99 @@
+/* 白盒原型：只求手机上好点、好读，不做美化 */
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 16px; line-height: 1.55; color: #111; background: #fff;
+}
+main { max-width: 560px; margin: 0 auto; padding: 8px 14px 60px; }
+.top {
+  position: sticky; top: 0; z-index: 5; background: #f4f4f4; border-bottom: 1px solid #ccc;
+  display: flex; align-items: center; justify-content: space-between; padding: 6px 12px;
+}
+.top h1 { font-size: 17px; margin: 0; }
+.top nav button { padding: 6px 12px; }
+.nav.active { font-weight: bold; border-color: #111; }
+h2 { font-size: 18px; margin: 18px 0 8px; }
+h3 { font-size: 16px; margin: 14px 0 6px; }
+.lead { font-size: 15px; color: #333; }
+.hint { color: #666; font-size: 13px; margin: 4px 0; }
+button {
+  font: inherit; padding: 8px 12px; min-height: 40px; border: 1px solid #999; border-radius: 6px;
+  background: #fafafa; color: #111; cursor: pointer;
+}
+button.primary { width: 100%; background: #111; color: #fff; border-color: #111; font-weight: bold; margin-top: 10px; }
+button.link { border: none; background: none; padding: 4px 0; color: #0645ad; min-height: 0; text-decoration: underline; }
+button.small { min-height: 30px; padding: 2px 8px; font-size: 13px; }
+input, select { font: inherit; padding: 8px; border: 1px solid #999; border-radius: 6px; width: 100%; min-height: 40px; background: #fff; }
+input.short { width: 6em; }
+select { width: auto; }
+input.bad { border-color: #c00; background: #fff4f4; }
+label { display: block; font-weight: bold; margin: 10px 0 4px; }
+.field { margin: 14px 0; padding-top: 6px; border-top: 1px dashed #ddd; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row input { flex: 0 0 auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.chips .chip-label { width: 100%; font-size: 13px; color: #555; }
+.chip.active { background: #111; color: #fff; border-color: #111; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.grid button { min-height: 64px; font-size: 16px; }
+.trick { display: flex; gap: 8px; align-items: flex-start; font-weight: normal; margin: 6px 0; }
+.trick input { width: auto; min-height: 0; margin-top: 5px; }
+.trick small { display: block; color: #666; }
+.errors { border: 1px solid #c00; background: #fff4f4; padding: 8px 12px; margin: 10px 0; border-radius: 6px; }
+.errors li { color: #900; }
+.warn { border: 1px solid #c90; background: #fffbea; padding: 8px 12px; margin: 10px 0; border-radius: 6px; }
+.box { border: 1px solid #ccc; border-radius: 8px; padding: 10px 12px; margin: 12px 0; }
+.light { font-size: 22px; font-weight: bold; padding: 10px 12px; border-radius: 8px; border: 2px solid; }
+.light.red { border-color: #c00; background: #fff0f0; }
+.light.yellow { border-color: #c90; background: #fffbe0; }
+.light.green { border-color: #080; background: #effbef; }
+.light .why { display: block; font-size: 14px; font-weight: normal; margin-top: 4px; }
+.headline { font-size: 22px; font-weight: bold; line-height: 1.4; margin: 14px 0; }
+.keys { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.keys > div { border: 1px solid #ccc; border-radius: 8px; padding: 8px 6px; text-align: center; }
+.keys .k-label { font-size: 12px; color: #555; }
+.keys .k-value { font-size: 19px; font-weight: bold; line-height: 1.3; margin: 2px 0; word-break: keep-all; }
+.keys .k-sub { font-size: 12px; color: #555; }
+.scen { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.scen > div { border: 1px solid #ccc; border-radius: 8px; padding: 8px; font-size: 14px; }
+.scen b { display: block; }
+details { border: 1px solid #ccc; border-radius: 8px; padding: 6px 10px; margin: 10px 0; }
+summary { font-weight: bold; cursor: pointer; padding: 4px 0; }
+ol.steps { padding-left: 1.4em; margin: 6px 0; }
+ol.steps li { margin: 6px 0; font-size: 14px; }
+ol.steps .f { color: #555; display: block; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+.debunk { border-left: 4px solid #111; padding: 4px 10px; margin: 8px 0; }
+.debunk small { color: #666; display: block; }
+.minfreq { font-size: 15px; }
+.tips { font-size: 14px; color: #333; background: #f6f6f6; padding: 8px 12px; border-radius: 8px; }
+.wcard { border: 1px solid #999; border-radius: 10px; padding: 10px 12px; margin: 12px 0; }
+.wcard h3 { margin: 2px 0 6px; }
+.wcard .big { font-size: 20px; font-weight: bold; margin: 4px 0; }
+progress { width: 100%; height: 14px; }
+table.kv { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.kv td { border-bottom: 1px solid #eee; padding: 4px 2px; vertical-align: top; }
+table.kv td:first-child { color: #555; width: 42%; }
+ul.checkins { padding-left: 1.2em; margin: 4px 0; font-size: 14px; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111; color: #fff; padding: 8px 14px; border-radius: 20px; font-size: 14px; z-index: 10; }
+
+/* 评分 */
+.shop h2 small { font-size: 13px; font-weight: normal; color: #666; }
+.dim { border-top: 1px dotted #ddd; padding: 6px 0; }
+.dim .dim-name { font-size: 14px; font-weight: bold; }
+.dim .chips { margin: 4px 0 0; }
+.dim .chip { font-size: 13px; }
+.dim .chip.good.active { background: #080; border-color: #080; }
+.dim .chip.bad.active { background: #c00; border-color: #c00; }
+.score { border: 2px solid; border-radius: 10px; padding: 10px 12px; margin: 8px 0 12px; display: flex; align-items: baseline; gap: 12px; }
+.score .s-num { font-size: 40px; font-weight: bold; line-height: 1; }
+.score .s-tier { font-size: 22px; font-weight: bold; }
+.score.great { border-color: #080; background: #effbef; }
+.score.ok { border-color: #3a7; background: #f3fbf6; }
+.score.think { border-color: #c90; background: #fffbe0; }
+.score.no { border-color: #c00; background: #fff0f0; }
+.items { list-style: none; padding: 0; margin: 6px 0; }
+.items li { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px dotted #eee; font-size: 14px; }
+.items .pts { flex: 0 0 3.2em; text-align: right; font-weight: bold; }
+.items .pts.pos { color: #080; }
+.items .pts.neg { color: #c00; }

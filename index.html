@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>这卡办得值不值</title>
+<link rel="stylesheet" href="css/style.css?v=9">
+</head>
+<body>
+<header class="top">
+  <h1>这卡办得值不值</h1>
+  <nav>
+    <button type="button" class="nav" data-go="cat">算账</button>
+    <button type="button" class="nav" data-go="wallet">卡包</button>
+  </nav>
+</header>
+
+<main>
+  <!-- 第 1 屏：选类目 -->
+  <section id="screen-cat" class="screen">
+    <p class="lead">商家在推销预付卡？先花 1 分钟算一下。</p>
+    <h2>办的是哪一类？</h2>
+    <div id="cat-grid" class="grid"></div>
+  </section>
+
+  <!-- 第 2 屏：填卡 -->
+  <section id="screen-form" class="screen" hidden>
+    <p><button type="button" class="link" data-go="cat">← 换类目</button> <b id="form-cat"></b></p>
+
+    <h2>卡型</h2>
+    <div id="type-tabs" class="chips"></div>
+    <p class="hint" id="type-desc"></p>
+
+    <div class="field">
+      <label for="in-P">实付金额（元）</label>
+      <input id="in-P" inputmode="decimal" autocomplete="off" placeholder="这次真正掏出去的钱">
+    </div>
+
+    <div class="field" data-for="stored">
+      <label for="in-G">赠送金额（元）</label>
+      <input id="in-G" inputmode="decimal" autocomplete="off" placeholder="没有就空着">
+      <label for="in-d">会员折扣（折）</label>
+      <input id="in-d" inputmode="decimal" autocomplete="off" placeholder="8 折填 8，85 折填 8.5；没有就空着">
+      <p class="hint">折扣和赠送会叠加：每次从卡里扣“平时单次价 × 折扣”。</p>
+    </div>
+
+    <div class="field" data-for="count">
+      <label for="in-paid">付费次数 / 节数</label>
+      <input id="in-paid" inputmode="numeric" autocomplete="off">
+      <label for="in-gift">赠送次数 / 节数</label>
+      <input id="in-gift" inputmode="numeric" autocomplete="off" placeholder="没有就空着">
+      <p class="hint">只算同一个项目的赠送；送的是别的项目（比如买普拉提送拉伸课）不要填。</p>
+    </div>
+
+    <div class="field">
+      <label for="in-u">平时单次价（元 / <span class="unit-text"></span>）</label>
+      <input id="in-u" inputmode="decimal" autocomplete="off">
+      <div id="price-quick" class="chips"></div>
+      <div id="price-quick2" class="chips"></div>
+      <p class="hint" id="price-hint"></p>
+    </div>
+
+    <div class="field">
+      <label for="in-W" id="validity-label">有效期</label>
+      <div class="row">
+        <input id="in-W" inputmode="decimal" autocomplete="off" class="short">
+        <select id="in-Wunit">
+          <option value="month">个月</option>
+          <option value="day">天</option>
+          <option value="year">年</option>
+        </select>
+      </div>
+      <div id="validity-quick" class="chips"></div>
+      <p class="hint" id="validity-hint"></p>
+    </div>
+
+    <div class="field">
+      <label>你多久去一次？</label>
+      <div id="freq-chips" class="chips"></div>
+      <div class="row">其他：每周 <input id="in-fcustom" inputmode="decimal" autocomplete="off" class="short"> 次</div>
+      <p class="hint" id="freq-hint"></p>
+    </div>
+
+    <div class="field shop">
+      <h2>这家店怎么样？<small>（选填，用来打分）</small></h2>
+      <label for="in-commute">单程路上几分钟</label>
+      <input id="in-commute" inputmode="decimal" autocomplete="off" class="short" placeholder="分钟">
+      <div id="commute-quick" class="chips"></div>
+      <p class="hint" id="commute-hint"></p>
+      <label for="in-extra">每去一次，卡钱以外还要多花多少（元）</label>
+      <input id="in-extra" inputmode="decimal" autocomplete="off" class="short" placeholder="没有就空着">
+      <p class="hint" id="extra-hint"></p>
+      <div id="dim-list"></div>
+    </div>
+
+    <div class="field">
+      <label>商家说了哪些话？（可选，勾了会在结果里拆穿）</label>
+      <div id="trick-list"></div>
+    </div>
+
+    <div id="form-errors" class="errors" hidden></div>
+    <button type="button" id="btn-calc" class="primary">算一算</button>
+  </section>
+
+  <!-- 第 3 屏：结果 -->
+  <section id="screen-result" class="screen" hidden>
+    <div id="result-body"></div>
+    <div class="box">
+      <h3>我还是办了 → 存进卡包</h3>
+      <label for="save-name">卡片名称</label>
+      <input id="save-name" autocomplete="off">
+      <label for="save-date">办卡日期</label>
+      <input id="save-date" type="date">
+      <button type="button" id="btn-save" class="primary">存进卡包</button>
+    </div>
+    <p>
+      <button type="button" id="btn-back-form">← 改一改数字</button>
+      <button type="button" class="link" data-go="cat">重新选类目</button>
+    </p>
+  </section>
+
+  <!-- 卡包 -->
+  <section id="screen-wallet" class="screen" hidden>
+    <h2>卡包</h2>
+    <p class="hint" id="wallet-note"></p>
+    <div id="wallet-summary"></div>
+    <p><button type="button" id="btn-demo">添加演示数据</button></p>
+    <div id="wallet-list"></div>
+  </section>
+</main>
+
+<script src="js/calc.js?v=9"></script>
+<script src="js/config.js?v=9"></script>
+<script src="js/store.js?v=9"></script>
+<script src="js/app.js?v=9"></script>
+</body>
+</html>
