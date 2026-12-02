@@ -164,7 +164,8 @@
       var row = el('div', { 'class': 'dim' });
       row.appendChild(el('div', { 'class': 'dim-name' }, esc(d.name)));
       var box = el('div', { 'class': 'chips' });
-      [[1, '👍 ' + d.good + ' +' + d.points, 'good'], [0, '不清楚', 'unknown'], [-1, '👎 ' + d.bad + ' −' + d.points, 'bad']].forEach(function (o) {
+      // 选项里不显示分值，免得影响用户判断；分值只在结果页的明细里出现
+      [[1, '👍 ' + d.good, 'good'], [0, '不清楚', 'unknown'], [-1, '👎 ' + d.bad, 'bad']].forEach(function (o) {
         var b = chip(o[1], function (btn) { state.ratings[d.key] = o[0]; activate(box, btn); });
         b.classList.add(o[2]);
         if (o[0] === 0) b.classList.add('active');
