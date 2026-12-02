@@ -355,7 +355,7 @@
     money: { green: 40, yellow: 10, red: -40 },
     longCardDays: 5 * DAYS_PER_YEAR,   // 卡要 5 年以上才用完
     longCardPoints: -5,
-    redCap: -1,                        // 回不了本：总分最高 -1（一定落在“先别办”）
+    redCap: -1,                        // 回不了本：总分最高 -1（档位一定是 blood 血亏卡）
     commute: [                         // 单程分钟：≤ max 取对应分值
       { max: 10, points: 10 },
       { max: 20, points: 5 },
@@ -367,29 +367,86 @@
       { min: 0.5, points: -10 },
       { min: 0.2, points: -5 }
     ],
-    tiers: [                           // 总分 ≥ min 落在该档（从高到低判断）
-      { key: 'great', min: 60 },
-      { key: 'ok', min: 30 },
-      { key: 'think', min: 0 },
-      { key: 'no', min: -Infinity }
-    ]
+    // 7 档（v3）。回不了本（红灯）一律是 redTier，不看分数；其余按总分 ≥ min 落档（从高到低判断）。
+    // 中文档名、梗文案在 js/config.js 的 scoreTiers 里，这里只给 key。
+    redTier: 'blood',                  // 血亏卡：回不了本
+    tiers: [
+      { key: 'master', min: 70 },      // 这卡办得明白：≥ 70
+      { key: 'rich', min: 55 },        // 赚麻了卡：55–69
+      { key: 'tasty', min: 40 },       // 真香卡：40–54
+      { key: 'small', min: 20 },       // 小赚卡：20–39
+      { key: 'meh', min: 0 },          // 白忙卡：0–19
+      { key: 'lose', min: -Infinity }  // 亏一点卡：能回本但总分 < 0
+    ],
+    tierOrder: ['master', 'rich', 'tasty', 'small', 'meh', 'lose', 'blood']   // 从好到差
   };
 
-  function tierOf(total) {
+  /** 总分 + 结论灯 → 档位 key。红灯（回不了本）一律 'blood'，不看分数。 */
+  function tierOf(total, light) {
+    if (light === 'red') return SCORE.redTier;
     for (var i = 0; i < SCORE.tiers.length; i++) if (total >= SCORE.tiers[i].min) return SCORE.tiers[i].key;
-    return 'no';
+    return 'lose';
+  }
+
+  function isNonEmptyString(s) { return typeof s === 'string' && s.trim() !== ''; }
+
+  /**
+   * 校验选择题配置和答案。合法时返回 [{ q, opt }]（只含答了的题，按题目顺序）；有错时推入 errors。
+   * questions: [{ key, title, options: [{ key, label, points }] }]
+   * answers:   { 题key: 选项key }；不填（undefined / null / 空字符串）= 跳过；不认识的题 key 忽略
+   */
+  function readAnswers(questions, answers, errors) {
+    var picked = [];
+    if (questions === undefined || questions === null) questions = [];
+    if (!Array.isArray(questions)) { errors.push({ field: 'questions', message: '评价题的配置有误' }); return picked; }
+    if (answers === undefined || answers === null) answers = {};
+    if (typeof answers !== 'object' || Array.isArray(answers)) { errors.push({ field: 'answers', message: '评价题的答案格式不对' }); return picked; }
+    var seenQ = {};
+    questions.forEach(function (q, qi) {
+      var qKey = q && isNonEmptyString(q.key) ? q.key : String(qi);
+      var field = 'questions.' + qKey;
+      var title = q && isNonEmptyString(q.title) ? q.title : '第 ' + (qi + 1) + ' 道评价题';
+      if (!q || typeof q !== 'object' || !isNonEmptyString(q.key) || !isNonEmptyString(q.title)) {
+        errors.push({ field: field, message: title + '的配置有误（缺题目名或编号）' }); return;
+      }
+      if (Object.prototype.hasOwnProperty.call(seenQ, q.key)) { errors.push({ field: field, message: '「' + title + '」的编号重复了' }); return; }
+      seenQ[q.key] = true;
+      if (!Array.isArray(q.options) || q.options.length === 0) { errors.push({ field: field, message: '「' + title + '」没有选项' }); return; }
+      var seenO = {}, bad = false;
+      q.options.forEach(function (o) {
+        if (!o || typeof o !== 'object' || !isNonEmptyString(o.key) || !isNonEmptyString(o.label) ||
+            typeof o.points !== 'number' || !isFinite(o.points) || Object.prototype.hasOwnProperty.call(seenO, o.key)) { bad = true; return; }
+        seenO[o.key] = true;
+      });
+      if (bad) { errors.push({ field: field, message: '「' + title + '」的选项配置有误（选项缺文字、分值不是数字或编号重复）' }); return; }
+      var a = Object.prototype.hasOwnProperty.call(answers, q.key) ? answers[q.key] : undefined;
+      if (isBlank(a)) return;                                    // 没答 = 跳过，不加不减
+      if (typeof a !== 'string') { errors.push({ field: 'answers.' + q.key, message: '「' + title + '」的答案不在选项里' }); return; }
+      var opt = null;
+      for (var i = 0; i < q.options.length; i++) if (q.options[i].key === a) { opt = q.options[i]; break; }
+      if (!opt) { errors.push({ field: 'answers.' + q.key, message: '「' + title + '」的答案不在选项里' }); return; }
+      picked.push({ q: q, opt: opt });
+    });
+    return picked;
   }
 
   /**
    * 给“这张卡对你值不值”打分。
    * before: analyzeBefore(...).result
    * opts: {
-   *   commuteMin    单程几分钟（选填，≥0）
+   *   commuteMin    单程几分钟（选填，≥0）。页面的 4 个按钮传代表分钟 5 / 15 / 30 / 60，也可以自己填
+   *   commuteLabel  通勤按钮的文字（选填，如“🚶 下楼就到”）。有它时明细写“🚶 下楼就到（约 5 分钟）”，
+   *                 没有时写“单程 5 分钟”；只有它、没有分钟数时不出这一条
    *   extraPerVisit 每去一次卡钱以外多花多少元（选填，≥0）
-   *   dims          本行业的评价维度 [{ key, name, points, good, bad }]，points 为正数
+   *   questions     v3 选择题 [{ key, title, options: [{ key, label, points }] }]，points 可正可负可 0
+   *   answers       { 题key: 选项key }；不填 = 跳过（不加不减，也不出明细）
+   *   dims          旧版 6 行好/差（其他行业还在用）[{ key, name, points, good, bad }]，points 为正数
    *   ratings       { 维度key: 1 好 | -1 差 | 0 或不填 = 不清楚 }
+   *   （questions 和 dims 可以同时传，都计入）
    * }
-   * 返回 { ok, errors, score }。score.items 是逐条加减明细：{ group, key, label, points }。
+   * 返回 { ok, errors, score }。score.items 是逐条加减明细：{ group, key, label, points }；
+   * 选择题的明细另带 question（题目）和 option（选项 key），0 分的选项也出明细。
+   * score.tier 见 SCORE.tiers / SCORE.redTier。
    */
   function scoreCard(before, opts) {
     opts = opts || {};
@@ -410,6 +467,12 @@
         errors.push({ field: 'dims.' + d.key, message: d.name + '的分值配置有误' });
       }
     });
+    var picked = readAnswers(opts.questions, opts.answers, errors);
+    var commuteLabel = null;
+    if (!isBlank(opts.commuteLabel)) {
+      if (typeof opts.commuteLabel !== 'string') errors.push({ field: 'commuteLabel', message: '通勤按钮的文字格式不对' });
+      else commuteLabel = opts.commuteLabel.trim();
+    }
     if (errors.length) return { ok: false, errors: errors, score: null };
 
     var items = [];
@@ -429,7 +492,8 @@
       for (var i = 0; i < SCORE.commute.length; i++) {
         if (commute <= SCORE.commute[i].max + tol(SCORE.commute[i].max)) { cp = SCORE.commute[i].points; break; }
       }
-      items.push({ group: 'road', key: 'commute', label: '单程 ' + fmt.num(commute, 0) + ' 分钟', points: cp });
+      var minText = fmt.num(commute, 0);
+      items.push({ group: 'road', key: 'commute', label: commuteLabel ? commuteLabel + '（约 ' + minText + ' 分钟）' : '单程 ' + minText + ' 分钟', points: cp });
       roadMinutesTotal = before.k * 2 * commute;
     }
 
@@ -451,8 +515,12 @@
       if (r === 1) items.push({ group: 'shop', key: d.key, label: d.good, points: d.points });
       else if (r === -1) items.push({ group: 'shop', key: d.key, label: d.bad, points: -d.points });
     });
+    // 选择题：答了就出一条明细（0 分也出，方便页面列出用户选了什么）
+    picked.forEach(function (p) {
+      items.push({ group: 'shop', key: p.q.key, label: p.opt.label, points: p.opt.points + 0, question: p.q.title, option: p.opt.key });   // + 0 把 -0 变成 0
+    });
 
-    var raw = items.reduce(function (s, it) { return s + it.points; }, 0);
+    var raw = cleanZero(items.reduce(function (s, it) { return s + it.points; }, 0));
     var capped = light === 'red' && raw > SCORE.redCap;
     var total = capped ? SCORE.redCap : raw;
 
@@ -463,7 +531,7 @@
         total: total,
         raw: raw,
         capped: capped,
-        tier: tierOf(total),
+        tier: tierOf(total, light),
         items: items,
         commuteMin: commute === undefined ? null : commute,
         roadMinutesTotal: roadMinutesTotal,
@@ -471,6 +539,196 @@
         extraRatio: extraRatio,
         realCost: realCost
       }
+    };
+  }
+
+  // ───────────────────────── 横向比较：和同类真实卡比价格 ─────────────────────────
+  // 不说“市场均价”，也不出平均数：只看“同组样本里有多少张比你贵”。和评分 v3 无关，单独显示。
+  // 样本数据在 js/samples.js（APP_SAMPLES.samples），口径见 docs/模型说明.md 第 13 节。
+  var COMPARE = {
+    verdicts: [                        // share = 比你贵的占比（相等算半张）；≥ min 落在该结论（从高到低判断）
+      { key: 'bigWin', min: 0.8 },     // 大赚
+      { key: 'win', min: 0.6 },        // 赚了
+      { key: 'even', min: 0.4 },       // 差不多
+      { key: 'smallLoss', min: 0.2 },  // 小亏
+      { key: 'loss', min: -Infinity }  // 亏了
+    ],
+    verdictOrder: ['bigWin', 'win', 'even', 'smallLoss', 'loss'],   // 从好到差
+    fewBelow: 5,                       // 比较样本 < 5 张：标“样本少，仅供参考”
+    storeMin: 4,                       // 健身按店型过滤后至少要剩 4 张，否则用全组
+    stores: ['budget', 'commercial'],
+    hairWindow: { lo: 0.5, hi: 2 },    // 理发储值卡：只和充值金额在你 0.5～2 倍（含边界）的比
+    hairMinN: 5,                       // 窗口内不足 5 张时，改取充值金额最接近的 5 张
+    ptMinPerVisit: 100,                // 健身次卡每次 ≥ 100 元当私教课包
+    monthTolerance: 0.1,               // 期限卡月数和 1/3/6/12/24 相差不超过 10% 才归组
+    periodGroups: [
+      { key: 'gymMonth', months: 1 },
+      { key: 'gymQuarter', months: 3 },
+      { key: 'gymHalf', months: 6 },
+      { key: 'gymYear', months: 12 },
+      { key: 'gymTwoYear', months: 24 }
+    ],
+    nearestCount: 3
+  };
+
+  function verdictOf(share) {
+    for (var i = 0; i < COMPARE.verdicts.length; i++) {
+      if (share >= COMPARE.verdicts[i].min - 1e-12) return COMPARE.verdicts[i].key;
+    }
+    return 'loss';
+  }
+  function sameNum(a, b) { return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b)); }
+  /** id 自然排序：H4 在 H30 前（字母部分按字典序，数字部分按大小） */
+  function idCompare(a, b) {
+    var ra = /^(\D*)(\d*)(.*)$/.exec(String(a)), rb = /^(\D*)(\d*)(.*)$/.exec(String(b));
+    if (ra[1] !== rb[1]) return ra[1] < rb[1] ? -1 : 1;
+    var na = ra[2] === '' ? -1 : Number(ra[2]), nb = rb[2] === '' ? -1 : Number(rb[2]);
+    if (na !== nb) return na - nb;
+    return ra[3] < rb[3] ? -1 : ra[3] > rb[3] ? 1 : 0;
+  }
+  function posNum(x) { return typeof x === 'number' && isFinite(x) && x > 0; }
+  function sampleMetric(s, kind) {
+    if (!s || typeof s !== 'object' || !posNum(s.P)) return null;
+    var v = null;
+    if (kind === 'discount') {
+      var G = s.G === undefined || s.G === null ? 0 : s.G, d = s.d === undefined || s.d === null ? 1 : s.d;
+      if (typeof G === 'number' && isFinite(G) && G >= 0 && posNum(d) && d <= 1) v = s.P / (s.P + G) * d;
+    } else if (kind === 'perVisit') {
+      if (posNum(s.count)) v = s.P / s.count;
+    } else if (kind === 'perMonth') {
+      if (posNum(s.months)) v = s.P / s.months;
+    } else {
+      v = s.P;
+    }
+    return v !== null && isFinite(v) ? v : null;
+  }
+
+  /**
+   * 横向比较。
+   * before:  analyzeBefore(...).result
+   * samples: APP_SAMPLES.samples
+   * opts:    { categoryId: 'hair' | 'gym', store: 'budget' | 'commercial' | null（只对健身有用） }
+   * 返回 { ok, errors, available, reason, group, metricKind, mine, n, cheaperCount, pricierCount, equalCount,
+   *        share, verdict, few, filteredByStore, storeFallback, items, nearest, min, max, windowFallback, pWindow }
+   * 指标越小越便宜；cheaperCount = 指标严格比你高（比你贵）的样本数。
+   */
+  function compareCard(before, samples, opts) {
+    opts = opts || {};
+    var errors = [];
+    if (!before || typeof before !== 'object' || !before.input || typeof before.input !== 'object' || TYPES.indexOf(before.type) < 0) {
+      errors.push({ field: 'before', message: '还没有算账结果' });
+    }
+    var cat = opts.categoryId;
+    if (cat !== 'hair' && cat !== 'gym') errors.push({ field: 'categoryId', message: '横向比较只支持理发和健身' });
+    if (!Array.isArray(samples)) errors.push({ field: 'samples', message: '没有样本数据' });
+    var store = isBlank(opts.store) ? null : opts.store;
+    if (cat === 'gym' && store !== null && COMPARE.stores.indexOf(store) < 0) {
+      errors.push({ field: 'store', message: '店的类型只能是平价·社区健身房或商业健身房' });
+    }
+    if (errors.length) return { ok: false, errors: errors, available: false };
+    if (cat === 'hair') store = null;                // 理发不分店型
+
+    var c = before.input, type = before.type;
+    function unavailable(reason, group) {
+      return { ok: true, errors: [], available: false, reason: reason, group: group || null };
+    }
+
+    // 1. 选组、算你的指标
+    var group = null, kind = null, mine = null, pool = null, windowFallback = false, pWindow = null;
+    if (cat === 'hair' && type === 'stored') {
+      group = 'hairStored'; kind = 'discount';
+      mine = c.P / (c.P + (c.G || 0)) * (c.d === undefined || c.d === null ? 1 : c.d);
+    } else if (cat === 'hair' && type === 'count') {
+      group = 'hairCount'; kind = 'perVisit';
+      mine = c.P / (c.paidCount + (c.giftCount || 0));
+    } else if (cat === 'gym' && type === 'period') {
+      var m = c.validityDays / DAYS_PER_MONTH;
+      for (var gi = 0; gi < COMPARE.periodGroups.length; gi++) {
+        var pg = COMPARE.periodGroups[gi];
+        if (Math.abs(m - pg.months) <= COMPARE.monthTolerance * pg.months + 1e-9) { group = pg.key; break; }
+      }
+      if (group) { kind = 'total'; mine = c.P; }
+      else {
+        group = 'gymPerMonth'; kind = 'perMonth'; mine = c.P / m;
+        var periodKeys = COMPARE.periodGroups.map(function (g) { return g.key; });
+        pool = samples.filter(function (s) { return s && periodKeys.indexOf(s.group) >= 0; });
+      }
+    } else if (cat === 'gym' && type === 'count') {
+      var pv = c.P / (c.paidCount + (c.giftCount || 0));
+      if (pv < COMPARE.ptMinPerVisit) return unavailable('普通次卡样本不够');
+      group = 'gymPT'; kind = 'perVisit'; mine = pv;
+    } else {
+      var typeName = { stored: '储值卡', count: '次卡', period: '期限卡' }[type];
+      return unavailable((cat === 'hair' ? '理发' : '健身') + typeName + '还没有同类样本');
+    }
+    if (!pool) pool = samples.filter(function (s) { return s && s.group === group; });
+
+    // 2. 算样本指标，去掉数据不全的
+    pool = pool.map(function (s) { return { s: s, v: sampleMetric(s, kind) }; }).filter(function (x) { return x.v !== null; });
+
+    // 3. 健身：按店型过滤（够 4 张才用）
+    var filteredByStore = false, storeFallback = false;
+    if (cat === 'gym' && store !== null) {
+      var same = pool.filter(function (x) { return x.s.store === store; });
+      if (same.length >= COMPARE.storeMin) { pool = same; filteredByStore = true; }
+      else storeFallback = true;
+    }
+
+    // 4. 理发储值卡：只和充值金额相近的比
+    if (group === 'hairStored') {
+      var lo = c.P * COMPARE.hairWindow.lo, hi = c.P * COMPARE.hairWindow.hi;
+      pWindow = { lo: lo, hi: hi };
+      var inWin = pool.filter(function (x) { return x.s.P >= lo - tol(lo) && x.s.P <= hi + tol(hi); });
+      if (inWin.length >= COMPARE.hairMinN) pool = inWin;
+      else {
+        windowFallback = true;
+        pool = pool.slice().sort(function (a, b) {
+          var da = Math.abs(Math.log(c.P / a.s.P)), db = Math.abs(Math.log(c.P / b.s.P));
+          return Math.abs(da - db) > 1e-12 ? da - db : idCompare(a.s.id, b.s.id);
+        }).slice(0, COMPARE.hairMinN);
+      }
+    }
+
+    var n = pool.length;
+    if (n === 0) return unavailable((cat === 'hair' ? '理发' : '健身') + '这种卡还没有同类样本', group);
+
+    // 5. 数一数
+    var higher = 0, lower = 0, equal = 0;
+    pool.forEach(function (x) {
+      if (sameNum(x.v, mine)) equal++;
+      else if (x.v > mine) higher++;
+      else lower++;
+    });
+    var share = (higher + 0.5 * equal) / n;
+    var items = pool.slice().sort(function (a, b) { return sameNum(a.v, b.v) ? idCompare(a.s.id, b.s.id) : a.v - b.v; })
+      .map(function (x) { var it = { id: x.s.id, metric: x.v }; for (var k in x.s) if (Object.prototype.hasOwnProperty.call(x.s, k) && k !== 'id') it[k] = x.s[k]; return it; });
+    var nearest = items.slice().sort(function (a, b) {
+      var da = Math.abs(a.metric - mine), db = Math.abs(b.metric - mine);
+      return Math.abs(da - db) > 1e-9 * Math.max(1, Math.abs(mine)) ? da - db : idCompare(a.id, b.id);
+    }).slice(0, COMPARE.nearestCount);
+
+    return {
+      ok: true,
+      errors: [],
+      available: true,
+      group: group,
+      metricKind: kind,
+      mine: mine,
+      n: n,
+      cheaperCount: higher,                          // 比你贵的（指标严格比你高）
+      pricierCount: lower,                           // 比你便宜的（指标严格比你低）
+      equalCount: equal,
+      share: share,
+      verdict: verdictOf(share),
+      few: n < COMPARE.fewBelow,
+      filteredByStore: filteredByStore,
+      storeFallback: storeFallback,
+      windowFallback: windowFallback,                // 理发储值卡：窗口内不足 5 张，改用充值金额最接近的 5 张
+      pWindow: pWindow,                              // 理发储值卡：充值金额窗口 { lo, hi }
+      items: items,
+      nearest: nearest,
+      min: items[0].metric,
+      max: items[items.length - 1].metric
     };
   }
 
@@ -802,6 +1060,10 @@
     analyzeAfter: analyzeAfter,
     SCORE: SCORE,
     scoreCard: scoreCard,
+    scoreTier: tierOf,
+    COMPARE: COMPARE,
+    compareCard: compareCard,
+    compareVerdict: verdictOf,
     parseDate: parseDate,
     formatDate: formatDate,
     addDays: addDays,

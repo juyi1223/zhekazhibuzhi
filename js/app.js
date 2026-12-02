@@ -8,7 +8,7 @@
   var C = window.CardCalc, CFG = window.APP_CONFIG, S = window.CardStore, fmt = C.fmt;
   var M = C.DAYS_PER_MONTH;
 
-  var state = { cat: null, type: null, freqKey: null, tricks: {}, ratings: {}, lastInput: null, lastRes: null, lastScore: null };
+  var state = { cat: null, type: null, freqKey: null, tricks: {}, ratings: {}, answers: {}, commuteLabel: null, store: null, lastCompare: null, lastInput: null, lastRes: null, lastScore: null };
 
   // ───────── 小工具 ─────────
   function $(id) { return document.getElementById(id); }
@@ -54,7 +54,8 @@
   // ───────── 第 1 屏：类目 ─────────
   function buildCategories() {
     var grid = $('cat-grid');
-    CFG.categories.forEach(function (cat) {
+    // 只显示已上线（live）的类目；其他类目的配置保留，留到决赛
+    CFG.categories.filter(function (c) { return c.live; }).forEach(function (cat) {
       var b = el('button', { type: 'button' }, esc(cat.icon + ' ' + cat.name));
       b.addEventListener('click', function () { selectCategory(cat); });
       grid.appendChild(b);
@@ -66,7 +67,8 @@
     $('form-cat').textContent = cat.icon + ' ' + cat.name;
     Array.prototype.forEach.call(document.querySelectorAll('.unit-text'), function (s) { s.textContent = cat.unit; });
     buildPriceChips(cat);
-    if (changed) { setType(cat.type); buildShop(cat); }
+    $('store-field').hidden = cat.id !== 'gym';
+    if (changed) { setType(cat.type); buildShop(cat); state.store = null; activate($('store-chips'), null); }
     show('form');
   }
 
@@ -148,18 +150,62 @@
   }
 
   // 这家店怎么样：通勤、额外花费、6 行好/不清楚/差
+  // 健身：哪类健身房（只用于横向比较）；再点一次 = 取消
+  function buildStoreChips() {
+    var box = $('store-chips');
+    CFG.storeTypes.forEach(function (o) {
+      var b = chip(o.label, function (btn) {
+        var same = state.store === o.key;
+        state.store = same ? null : o.key;
+        activate(box, same ? null : btn);
+      });
+      b.appendChild(el('small', null, esc(o.sub)));
+      box.appendChild(b);
+    });
+  }
+
+  // 通勤：4 个大白话按钮（传代表分钟 + 按钮文字），也可以自己填分钟
   function buildCommuteChips() {
     var box = $('commute-quick');
-    CFG.commuteQuick.forEach(function (m) {
-      box.appendChild(chip(m + ' 分钟', function () { $('in-commute').value = m; markBad('in-commute', false); }));
+    CFG.commuteOptions.forEach(function (o) {
+      var b = chip(o.label, function (btn) {
+        var same = state.commuteLabel === o.label;
+        activate(box, same ? null : btn);
+        state.commuteLabel = same ? null : o.label;
+        $('in-commute').value = same ? '' : o.min;
+        markBad('in-commute', false);
+      });
+      b.appendChild(el('small', null, esc(o.sub)));
+      box.appendChild(b);
     });
+    $('in-commute').addEventListener('input', function () { state.commuteLabel = null; activate(box, null); });
     $('commute-hint').textContent = CFG.commuteHint;
   }
   function buildShop(cat) {
     state.ratings = {};
+    state.answers = {};
     $('extra-hint').textContent = '想想这些：' + CFG.extraHints.all + '、' + (CFG.extraHints[cat.id] || '') + '。只填你自己会花的，加起来写一个数。';
     var list = $('dim-list');
     list.innerHTML = '';
+    // 已上线的类目：大白话选择题；再点一次已选的选项 = 取消（跳过）
+    var qs = CFG.shopQuestions[cat.id];
+    if (qs) {
+      qs.forEach(function (q) {
+        var row = el('div', { 'class': 'dim q' });
+        row.appendChild(el('div', { 'class': 'dim-name' }, esc(q.title)));
+        var box = el('div', { 'class': 'chips' });
+        q.options.forEach(function (o) {
+          box.appendChild(chip(o.label, function (btn) {
+            var same = state.answers[q.key] === o.key;
+            if (same) delete state.answers[q.key]; else state.answers[q.key] = o.key;
+            activate(box, same ? null : btn);
+          }));
+        });
+        row.appendChild(box);
+        list.appendChild(row);
+      });
+      return;
+    }
     (CFG.shopDims[cat.id] || []).forEach(function (d) {
       var row = el('div', { 'class': 'dim' });
       row.appendChild(el('div', { 'class': 'dim-name' }, esc(d.name)));
@@ -219,7 +265,9 @@
     if (res.ok) {
       sc = C.scoreCard(res.result, {
         commuteMin: $('in-commute').value, extraPerVisit: $('in-extra').value,
-        dims: CFG.shopDims[state.cat.id] || [], ratings: state.ratings
+        commuteLabel: state.commuteLabel || undefined,
+        questions: CFG.shopQuestions[state.cat.id] || [], answers: state.answers,
+        dims: CFG.shopQuestions[state.cat.id] ? [] : (CFG.shopDims[state.cat.id] || []), ratings: state.ratings
       });
       errors = errors.concat(sc.errors);
     }
@@ -236,6 +284,11 @@
     state.lastInput = rf.input;
     state.lastRes = res;
     state.lastScore = sc.score;
+    state.lastCompare = null;
+    if (typeof C.compareCard === 'function' && window.APP_SAMPLES) {
+      var cmp = C.compareCard(res.result, window.APP_SAMPLES.samples, { categoryId: state.cat.id, store: state.cat.id === 'gym' ? state.store : null });
+      if (cmp && cmp.ok) state.lastCompare = cmp;
+    }
     renderResult(res);
     $('save-name').value = state.cat.name + CFG.cardTypes[state.type].name;
     $('save-date').value = todayStr();
@@ -410,21 +463,94 @@
     if (min < 60) return fmt.num(min, 0) + ' 分钟';
     return fmt.num(min / 60, 0) + ' 小时';
   }
+  function equivLines(s, r) {
+    var E = CFG.equivalents, out = [];
+    if (r.diffFull !== null && r.diffFull !== undefined && r.k > 0) {
+      var d = r.diffFull, e = d < 0 ? E.loss : E.save, n = Math.floor(Math.abs(d) / e.price);
+      if (n >= 1) out.push(fill(e.tpl, { money: '<b>' + esc(fmt.money(Math.abs(d))) + '</b>', n: '<b>' + n + '</b>' }));
+    }
+    if (s.roadMinutesTotal !== null && r.k > 0) {
+      var ep = Math.floor(s.roadMinutesTotal / E.road.minutes);
+      var txt = fill(E.road.tpl, { hours: '<b>' + esc(hoursText(s.roadMinutesTotal)) + '</b>', n: '<b>' + ep + '</b>' });
+      out.push(ep >= 1 ? txt : '用完这张卡，路上来回一共 <b>' + esc(hoursText(s.roadMinutesTotal)) + '</b>');
+    }
+    if (s.realCost !== null) out.push('每次真实花费 <b>' + esc(fmt.money(s.realCost)) + ' 元</b>（卡钱 ' + esc(fmt.money(r.unitCost)) + ' + 额外 ' + esc(fmt.money(s.extraPerVisit)) + '）');
+    return out;
+  }
+  function quipLines(s) {
+    var Q = CFG.quips, out = [];
+    if (s.items.some(function (it) { return it.key === 'longCard'; })) out.push(Q.longCard);
+    if (s.commuteMin !== null && s.commuteMin > 40) out.push(Q.far);
+    if (s.extraRatio !== null && s.extraRatio > 0.5) out.push(Q.extraHalf);
+    if (s.commuteMin !== null && s.commuteMin <= 10) out.push(Q.near);
+    var pool = Q[state.cat.id];
+    if (pool && pool.length) out.push(pool[Math.floor(Math.random() * pool.length)]);
+    return out.slice(0, 2);
+  }
   function scoreHtml(s, r) {
     if (!s) return '';
-    var T = CFG.scoreTiers[s.tier], us = state.cat.unitShort;
-    var h = '<div class="score ' + s.tier + '"><div class="s-num">' + esc(signed(s.total)) + '</div><div class="s-tier">' + esc(T.name) + '</div></div>';
-    var lines = [];
-    if (s.realCost !== null) lines.push('每次真实花费 <b>' + esc(fmt.money(s.realCost)) + ' 元</b>（卡钱 ' + esc(fmt.money(r.unitCost)) + ' + 额外 ' + esc(fmt.money(s.extraPerVisit)) + '）');
-    if (s.roadMinutesTotal !== null && r.k > 0) lines.push('用完这张卡，路上一共要花 <b>' + esc(hoursText(s.roadMinutesTotal)) + '</b>（' + r.k + ' ' + esc(us) + ' × 往返 ' + esc(fmt.num(s.commuteMin * 2, 0)) + ' 分钟）');
-    if (lines.length) h += '<div class="box">' + lines.map(function (x) { return '<p>' + x + '</p>'; }).join('') + '</div>';
-    h += '<details open><summary>分数怎么来的</summary><ul class="items">' + s.items.map(function (it) {
+    var T = CFG.scoreTiers[s.tier] || { emoji: '', name: s.tier, line: '' };
+    var h = '<div class="score ' + esc(s.tier) + '"><div class="s-top"><span class="s-emoji">' + T.emoji + '</span><span class="s-tier">' + esc(T.name) + '</span><span class="s-num">' + esc(signed(s.total)) + ' 分</span></div>' +
+      '<div class="s-line">' + esc(T.line) + '</div>';
+    var q = quipLines(s);
+    if (q.length) h += '<ul class="quips">' + q.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+    h += '</div>';
+    var lines = equivLines(s, r);
+    if (lines.length) h += '<div class="box equiv">' + lines.map(function (x) { return '<p>' + x + '</p>'; }).join('') + '</div>';
+    h += '<details><summary>分数怎么来的</summary><ul class="items">' + s.items.map(function (it) {
       return '<li><span class="pts ' + (it.points > 0 ? 'pos' : it.points < 0 ? 'neg' : '') + '">' + esc(signed(it.points)) + '</span><span>' + esc(it.label) + '</span></li>';
     }).join('') + '<li><span class="pts">=</span><span><b>' + esc(signed(s.raw)) + '</b>' + (s.capped ? '，回不了本，封顶 ' + esc(signed(s.total)) : '') + '</span></li></ul>';
     if (s.capped) h += '<p class="hint">' + esc(CFG.scoreCapNote) + '</p>';
     if (!s.items.some(function (it) { return it.group !== 'money'; })) h += '<p class="hint">“这家店怎么样”一项都没填，分数只看钱。点“改一改数字”回去填几项，分数更像你的真实处境。</p>';
     h += '<p class="hint">' + esc(CFG.scoreNote) + '</p><p class="hint">分数档：' +
-      ['great', 'ok', 'think', 'no'].map(function (k) { return CFG.scoreTiers[k].range + ' ' + CFG.scoreTiers[k].name; }).join('；') + '</p></details>';
+      CFG.tierOrder.map(function (k) { var t = CFG.scoreTiers[k]; return t.emoji + t.name + ' ' + t.range; }).join('；') + '</p></details>';
+    return h;
+  }
+
+  // ───────── 横向比较：和同类真实卡比价格 ─────────
+  function metricText(kind, group, x) {
+    if (kind === 'discount') return '相当于 ' + fmt.num(x * 10, 2) + ' 折';
+    if (kind === 'perMonth') return '折合每月 ' + fmt.money(x) + ' 元';
+    if (kind === 'perVisit') return (group === 'gymPT' ? '每节 ' : '每次 ') + fmt.money(x) + ' 元';
+    return fmt.money(x) + ' 元';
+  }
+  function sampleLine(it, kind, group) {
+    var extra = '';
+    if (group === 'hairStored') extra = '（充 ' + fmt.money(it.P) + (it.G ? ' 送 ' + fmt.money(it.G) : '') + (it.d && it.d < 1 ? ' 打 ' + fmt.num(it.d * 10, 2) + ' 折' : '') + '）';
+    else if (it.count) extra = '（' + fmt.money(it.P) + ' 元 ' + it.count + (group === 'gymPT' ? ' 节' : ' 次') + '）';
+    else if (kind === 'perMonth') extra = '（' + fmt.money(it.P) + ' 元 ' + it.months + ' 个月）';
+    return '<b>' + esc(metricText(kind, group, it.metric)) + '</b>' + esc(extra) + ' · ' + esc(it.place + ' · ' + it.desc + ' · ' + it.year) +
+      (it.note ? ' <small>' + esc(it.note) + '</small>' : '') +
+      ' <a href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">原文</a>';
+  }
+  function compareHtml(c) {
+    if (!c) return '';
+    var h = '<div class="box compare"><h3>和真实的卡比一比</h3>';
+    if (!c.available) return h + '<p class="hint">' + esc(c.reason || '还没有同类样本') + '</p></div>';
+    var V = CFG.compareVerdicts[c.verdict] || { emoji: '', name: c.verdict, line: '' };
+    var groupName = CFG.compareGroups[c.group] || '同类卡';
+    h += '<div class="verdict ' + esc(c.verdict) + '"><span class="v-emoji">' + V.emoji + '</span><span class="v-name">' + esc(V.name) + '</span><span class="v-line">' + esc(V.line) + '</span></div>';
+    h += '<p>你这张卡 <b>' + esc(metricText(c.metricKind, c.group, c.mine)) + '</b>。和 ' + c.n + ' 张真实的' + esc(groupName) + '比：比 <b>' + c.cheaperCount + '</b> 张便宜，比 <b>' + c.pricierCount + '</b> 张贵' +
+      (c.equalCount ? '，' + c.equalCount + ' 张一样' : '') + '。</p>';
+    var notes = [];
+    if (c.filteredByStore) notes.push('只和同类健身房比（' + (state.store === 'budget' ? '平价社区' : '商业') + '）。');
+    if (c.storeFallback) notes.push('同类健身房的样本不够 4 张，改成和全部样本比。');
+    if (c.few) notes.push('样本少于 5 张，仅供参考。');
+    if (notes.length) h += '<p class="hint">' + esc(notes.join('')) + '</p>';
+    // 位置条：按排名等距排开（不按金额比例，免得一张特别贵的把其他点挤在一起）
+    var pts = c.items.map(function (it) { return { m: it.metric, me: false }; });
+    var ins = 0; while (ins < pts.length && pts[ins].m < c.mine) ins++;
+    var eq = ins; while (eq < pts.length && pts[eq].m === c.mine) eq++;
+    pts.splice(Math.floor((ins + eq) / 2), 0, { m: c.mine, me: true });
+    var N = pts.length;
+    h += '<div class="strip"><div class="track">' + pts.map(function (p, i) {
+      var left = N === 1 ? 50 : (i / (N - 1)) * 100;
+      return '<span class="dot' + (p.me ? ' me' : '') + '" style="left:' + left.toFixed(2) + '%"' + (p.me ? ' title="你这张"' : '') + '></span>';
+    }).join('') + '</div><div class="ends"><span>便宜 ' + esc(metricText(c.metricKind, c.group, c.min)) + '</span><span>贵 ' + esc(metricText(c.metricKind, c.group, c.max)) + '</span></div></div>';
+    h += '<p class="hint">红点是你这张卡，灰点是真实样本，从便宜排到贵。</p>';
+    h += '<p><b>和你最接近的几张：</b></p><ul class="samples">' + c.nearest.map(function (it) { return '<li>' + sampleLine(it, c.metricKind, c.group) + '</li>'; }).join('') + '</ul>';
+    h += '<details><summary>全部 ' + c.n + ' 张，从便宜到贵</summary><ul class="samples">' + c.items.map(function (it) { return '<li>' + sampleLine(it, c.metricKind, c.group) + '</li>'; }).join('') + '</ul></details>';
+    h += '<p class="hint">' + esc(CFG.compareNote) + '</p></div>';
     return h;
   }
 
@@ -434,6 +560,7 @@
     var h = [];
     h.push('<p class="hint">' + esc(cat.icon + ' ' + cat.name + ' · ' + CFG.cardTypes[r.type].name + ' · 实付 ' + fmt.money(c.P) + ' 元 · 平时 ' + fmt.money(c.u) + ' 元/' + us + ' · ' + freqLabel(c.f)) + '</p>');
     h.push(scoreHtml(state.lastScore, r));
+    h.push(compareHtml(state.lastCompare));
     h.push('<div class="light ' + r.light + '">' + L.emoji + ' ' + esc(L.name) + '<span class="why">' + esc(lightWhy(r)) + '</span></div>');
     h.push('<p class="headline">' + esc(headline(r, ctx)) + '</p>');
 
@@ -674,7 +801,7 @@
   // ───────── 启动 ─────────
   function init() {
     document.title = CFG.appName;
-    buildCategories(); buildTypeTabs(); buildValidityChips(); buildFreqChips(); buildTricks(); buildCommuteChips();
+    buildCategories(); buildTypeTabs(); buildValidityChips(); buildFreqChips(); buildTricks(); buildCommuteChips(); buildStoreChips();
     $('btn-calc').addEventListener('click', onCalc);
     $('btn-save').addEventListener('click', onSave);
     $('btn-back-form').addEventListener('click', function () { show('form'); });

@@ -3,12 +3,14 @@
  * 运行：node test/calc.test.js        （零依赖）
  * 指定随机种子：node test/calc.test.js 12345
  *
- * 分 12 组：
+ * 分 14 组：
  *   A 常量与取整工具        B 三个基准用例（含手算过程）   C 各卡型细节
  *   D 结论灯规则与临界值    E 输入校验                     F 边界情况
  *   G 显示格式              H 办卡前不变量（随机）         I 办卡后（固定“今天”）
  *   J 办卡后不变量（随机）  K 反推法：要回本至少多久去一次（排在 H 之后运行）
  *   L 评分（加分制）
+ *   M 评分 v3：选择题、通勤按钮、7 档、真实样本手算基准（理发 #4 #48、健身 #56 #59 #31）
+ *   N 横向比较：和 js/samples.js 里的同类真实卡比价格（大赚／赚了／差不多／小亏／亏了）
  */
 'use strict';
 const C = require('../js/calc.js');
@@ -1287,33 +1289,35 @@ function score(card, opts) {
   return C.scoreCard(b.result, Object.assign({ dims: CFG.shopDims.gym }, opts || {}));
 }
 const sumItems = (s) => s.items.reduce((a, it) => a + it.points, 0);
+// 手写的 7 档判定（不看 calc 里的常量，用来交叉核对）：非红灯时按总分落档
+const handTier = (t) => t >= 70 ? 'master' : t >= 55 ? 'rich' : t >= 40 ? 'tasty' : t >= 20 ? 'small' : t >= 0 ? 'meh' : 'lose';
 
-test('健身算例：+40 −5 −8 −8 +8 +5 = +32，还行（手算）', () => {
+test('健身算例：+40 −5 −8 −8 +8 +5 = +32，小赚卡（手算）', () => {
   const x = score(SGYM, { commuteMin: 25, ratings: { shower: -1, clean: -1, crowd: 1, gear: 1 } });
   ok(x.ok);
   const s = x.score;
   deepEq(s.items.map((it) => it.points), [40, -5, -8, 8, -8, 5], "明细按配置顺序：钱、路、洗浴、人流、卫生、器械");
-  eq(s.total, 32); eq(s.raw, 32); eq(s.capped, false); eq(s.tier, 'ok');
+  eq(s.total, 32); eq(s.raw, 32); eq(s.capped, false); eq(s.tier, 'small', '20–39 小赚卡');
   eq(s.roadMinutesTotal, 104 * 2 * 25, '路上总分钟 = 104 次 × 往返 50 分钟');
 });
-test('同一张卡每周只去 0.5 次：回不了本，−48，先别办', () => {
+test('同一张卡每周只去 0.5 次：回不了本，−48，血亏卡', () => {
   const s = score(Object.assign({}, SGYM, { f: 0.5 / 7 }), { commuteMin: 25, ratings: { shower: -1, clean: -1, crowd: 1, gear: 1 } }).score;
-  eq(s.items[0].points, -40); eq(s.total, -48); eq(s.tier, 'no'); eq(s.capped, false);
+  eq(s.items[0].points, -40); eq(s.total, -48); eq(s.tier, 'blood'); eq(s.capped, false);
 });
-test('回不了本 + 好店：原始分 +12，封顶 −1，仍是先别办', () => {
+test('回不了本 + 好店：原始分 +12，封顶 −1，仍是血亏卡', () => {
   const all = {}; CFG.shopDims.gym.forEach((d) => { all[d.key] = 1; });
   const s = score(Object.assign({}, SGYM, { f: 0.5 / 7 }), { commuteMin: 5, ratings: all }).score;
-  eq(s.raw, -40 + 10 + 42); eq(s.total, -1); eq(s.capped, true); eq(s.tier, 'no');
+  eq(s.raw, -40 + 10 + 42); eq(s.total, -1); eq(s.capped, true); eq(s.tier, 'blood');
 });
-test('理发储值卡基准：黄灯 +10，用完 5 年 6 个月再 −5，总分 +5，再想想', () => {
+test('理发储值卡基准：黄灯 +10，用完 5 年 6 个月再 −5，总分 +5，白忙卡', () => {
   const s = score(SHAIR, { dims: CFG.shopDims.hair }).score;
   deepEq(s.items.map((it) => it.key), ['yellow', 'longCard']);
-  eq(s.total, 5); eq(s.tier, 'think');
+  eq(s.total, 5); eq(s.tier, 'meh');
   eq(s.roadMinutesTotal, null); eq(s.realCost, null);
 });
 test('什么都不填：只有钱的那一项', () => {
   const s = score(SGYM).score;
-  eq(s.items.length, 1); eq(s.total, 40); eq(s.tier, 'ok');
+  eq(s.items.length, 1); eq(s.total, 40); eq(s.tier, 'tasty');
 });
 test('通勤分档临界值', () => {
   const cases = [[0, 10], [5, 10], [10, 10], [10.5, 5], [20, 5], [20.01, -5], [40, -5], [40.5, -10], [600, -10], ['15', 5], [' 30 ', -5]];
@@ -1360,9 +1364,9 @@ test('没有算账结果或维度配置有误：报错，不抛异常', () => {
   eq(score(SGYM, { dims: [{ key: 'x', name: 'x', points: 0, good: 'a', bad: 'b' }] }).ok, false);
   eq(score(SGYM, { dims: [{ key: 'x', name: 'x', points: -3, good: 'a', bad: 'b' }] }).ok, false);
 });
-test('分数档临界值', () => {
+test('分数档临界值（旧版 dims 拼分）', () => {
   // 直接用 dims 拼出指定总分：钱 +40（绿灯），再用一个自定义维度调到目标分
-  for (const [target, tier] of [[60, 'great'], [59, 'ok'], [30, 'ok'], [29, 'think'], [0, 'think'], [-1, 'no'], [100, 'great']]) {
+  for (const [target, tier] of [[70, 'master'], [69, 'rich'], [55, 'rich'], [54, 'tasty'], [40, 'tasty'], [39, 'small'], [20, 'small'], [19, 'meh'], [0, 'meh'], [-1, 'lose'], [100, 'master']]) {
     const delta = target - 40;
     const dims = delta === 0 ? [] : [{ key: 'x', name: 'x', points: Math.abs(delta), good: 'g', bad: 'b' }];
     const s = score(SGYM, { dims, ratings: { x: delta > 0 ? 1 : -1 } }).score;
@@ -1383,7 +1387,7 @@ test('配置：8 个行业各 6 行，键不重复，分值为正整数，文案
     ok(max <= 100, cat.id + ' 满分 ' + max);
     ok(typeof CFG.extraHints[cat.id] === 'string' && CFG.extraHints[cat.id].length > 0, cat.id + ' 额外花费提示');
   }
-  for (const k of ['great', 'ok', 'think', 'no']) ok(CFG.scoreTiers[k] && CFG.scoreTiers[k].name, k);
+  for (const k of C.SCORE.tierOrder) ok(CFG.scoreTiers[k] && CFG.scoreTiers[k].name, 'config.js 的 scoreTiers 缺 ' + k);
 });
 test('随机卡不变量：总分=明细之和（除红灯封顶）、红灯必是负分、分档一致、好评不降分', () => {
   const cats = CFG.categories.map((c) => c.id);
@@ -1401,10 +1405,8 @@ test('随机卡不变量：总分=明细之和（除红灯封顶）、红灯必�
     allFinite(s);
     ok(Number.isInteger(s.total), '整数');
     eq(s.raw, sumItems(s), 'raw = 明细之和');
-    if (b.result.light === 'red') { ok(s.total <= -1, '红灯 ≤ −1'); eq(s.tier, 'no'); eq(s.total, Math.min(s.raw, -1)); }
-    else eq(s.total, s.raw);
-    const expectTier = s.total >= 60 ? 'great' : s.total >= 30 ? 'ok' : s.total >= 0 ? 'think' : 'no';
-    eq(s.tier, expectTier);
+    if (b.result.light === 'red') { ok(s.total <= -1, '红灯 ≤ −1'); eq(s.tier, 'blood'); eq(s.total, Math.min(s.raw, -1)); }
+    else { eq(s.total, s.raw); eq(s.tier, handTier(s.total)); }
     eq(s.items[0].group, 'money');
     // 把一个“差”改成“好”：分数不降
     const badKey = dims.map((d) => d.key).find((k) => ratings[k] === -1);
@@ -1418,6 +1420,862 @@ test('随机卡不变量：总分=明细之和（除红灯封顶）、红灯必�
     checked++;
   }
   ok(checked > 10000, '有效样本足够多');
+});
+
+// ───────────────────────── M 评分 v3：选择题、通勤按钮、7 档 ─────────────────────────
+group('M 评分 v3');
+// 两类上线行业的题目（分值用户 2026-12-02 确认；测试里自带一份，不依赖 config.js 的改动）
+const Q_HAIR = [
+  { key: 'barber', title: '你和这位理发师', options: [
+    { key: 'years', label: '剪了好几年，懂我', points: 15 },
+    { key: 'fewx', label: '剪过一两次，还行', points: 0 },
+    { key: 'first', label: '第一次见', points: 0 },
+    { key: 'hat', label: '上次剪完想戴帽子', points: -15 }] },
+  { key: 'seat', title: '坐下以后', options: [
+    { key: 'quiet', label: '安静剪完', points: 10 },
+    { key: 'ask', label: '问了一句要不要烫', points: 0 },
+    { key: 'push', label: '从洗头推到结账', points: -10 }] }
+];
+const Q_GYM = [
+  { key: 'rack', title: '晚上 8 点的深蹲架', options: [
+    { key: 'free', label: '随便用', points: 15 },
+    { key: 'wait', label: '等一会儿', points: 0 },
+    { key: 'queue', label: '排队像食堂打饭', points: -15 }] },
+  { key: 'coach', title: '教练对你', options: [
+    { key: 'none', label: '没人打扰', points: 10 },
+    { key: 'ask', label: '偶尔问一句私教', points: 0 },
+    { key: 'follow', label: '从进门跟到更衣室', points: -10 }] }
+];
+// 通勤 4 个按钮：代表分钟 → 应得分
+const COMMUTE_BTNS = [
+  { label: '🚶 下楼就到', min: 5, points: 10 },
+  { label: '🚲 骑车一会儿', min: 15, points: 5 },
+  { label: '🚇 要坐地铁／开车', min: 30, points: -5 },
+  { label: '🗺️ 跨半个城', min: 60, points: -10 }
+];
+const btn = (i) => ({ commuteMin: COMMUTE_BTNS[i].min, commuteLabel: COMMUTE_BTNS[i].label });
+/** 只用 questions（不带旧 dims）打分 */
+function sc3(card, opts) { return C.scoreCard(R(card), opts || {}); }
+function sc3ok(card, opts) { const x = sc3(card, opts); if (!x.ok) fail('意外的评分错误：' + JSON.stringify(x.errors)); return x.score; }
+/** 一道只有一个选项的题，用来把总分拼到指定值 */
+const oneQ = (pts) => ({ questions: [{ key: 'adj', title: '调分', options: [{ key: 'x', label: '调分', points: pts }] }], answers: { adj: 'x' } });
+const shopItems = (s) => s.items.filter((it) => it.group === 'shop');
+const TIER_RANK = {}; C.SCORE.tierOrder.forEach((k, i) => { TIER_RANK[k] = i; });   // 0 最好，6 最差
+
+test('7 档常量：顺序、分界、红灯档', () => {
+  deepEq(C.SCORE.tierOrder, ['master', 'rich', 'tasty', 'small', 'meh', 'lose', 'blood']);
+  deepEq(C.SCORE.tiers.map((t) => [t.key, t.min === -Infinity ? '-inf' : t.min]), [['master', 70], ['rich', 55], ['tasty', 40], ['small', 20], ['meh', 0], ['lose', '-inf']]);
+  eq(C.SCORE.redTier, 'blood');
+  eq(C.SCORE.redCap, -1);
+  for (const k of ['great', 'ok', 'think', 'no']) ok(!(k in TIER_RANK), '旧档 ' + k + ' 已去掉');
+});
+test('scoreTier：每个分界两侧（−1/0、19/20、39/40、54/55、69/70）', () => {
+  const cases = [[-100, 'lose'], [-1, 'lose'], [-0.5, 'lose'], [0, 'meh'], [19, 'meh'], [19.5, 'meh'], [20, 'small'], [39, 'small'], [40, 'tasty'],
+    [54, 'tasty'], [54.9, 'tasty'], [55, 'rich'], [69, 'rich'], [69.99, 'rich'], [70, 'master'], [75, 'master'], [200, 'master']];
+  for (const [t, k] of cases) {
+    eq(C.scoreTier(t, 'green'), k, '绿灯 ' + t); eq(C.scoreTier(t, 'yellow'), k, '黄灯 ' + t);
+    eq(C.scoreTier(t), k, '不传灯 ' + t);
+  }
+});
+test('scoreTier：红灯一律 blood，不论分数', () => {
+  for (const t of [-200, -40, -1, 0, 20, 70, 1000]) eq(C.scoreTier(t, 'red'), 'blood', '红灯 ' + t);
+});
+test('scoreCard 档位边界：绿灯 +40 再用一道题拼出目标分', () => {
+  const cases = [[-30, 'lose'], [-1, 'lose'], [0, 'meh'], [19, 'meh'], [20, 'small'], [39, 'small'], [40, 'tasty'],
+    [54, 'tasty'], [55, 'rich'], [69, 'rich'], [70, 'master'], [100, 'master']];
+  for (const [target, tier] of cases) {
+    const s = sc3ok(SGYM, oneQ(target - 40));
+    eq(s.items[0].points, 40, '绿灯');
+    eq(s.total, target); eq(s.raw, target); eq(s.capped, false); eq(s.tier, tier, '总分 ' + target);
+  }
+});
+test('scoreCard 档位边界：黄灯时 −1 → lose，0 → meh', () => {
+  // 例 1 理发卡（黄灯 +10、用完 5 年以上 −5）= +5
+  eq(sc3ok(SHAIR, oneQ(-6)).total, -1); eq(sc3ok(SHAIR, oneQ(-6)).tier, 'lose');
+  eq(sc3ok(SHAIR, oneQ(-5)).total, 0); eq(sc3ok(SHAIR, oneQ(-5)).tier, 'meh');
+});
+test('红灯封顶：原始分再高也最多 −1，档位 blood', () => {
+  const RED = Object.assign({}, SGYM, { f: 0.5 / 7 });   // 每周 0.5 次，回不了本
+  eq(R(RED).light, 'red');
+  let s = sc3ok(RED, oneQ(100));                        // −40 + 100 = +60
+  eq(s.raw, 60); eq(s.total, -1); eq(s.capped, true); eq(s.tier, 'blood');
+  s = sc3ok(RED, oneQ(39));                             // −40 + 39 = −1：刚好 −1，不算封顶
+  eq(s.raw, -1); eq(s.total, -1); eq(s.capped, false); eq(s.tier, 'blood');
+  s = sc3ok(RED, oneQ(40));                             // −40 + 40 = 0 → 封到 −1
+  eq(s.raw, 0); eq(s.total, -1); eq(s.capped, true); eq(s.tier, 'blood');
+  s = sc3ok(RED, oneQ(-10));                            // −50：负得更多就照实给
+  eq(s.raw, -50); eq(s.total, -50); eq(s.capped, false); eq(s.tier, 'blood');
+});
+test('健身/理发 2 道题时，红灯最好也只有 −5（−40 + 10 + 15 + 10），不会碰到封顶', () => {
+  const RED = Object.assign({}, SGYM, { f: 0.5 / 7 });
+  const s = sc3ok(RED, Object.assign({ questions: Q_GYM, answers: { rack: 'free', coach: 'none' } }, btn(0)));
+  eq(s.raw, -5); eq(s.total, -5); eq(s.capped, false); eq(s.tier, 'blood');
+});
+test('非红灯负分 → lose：绿灯 +40 −10（跨半个城）−10（额外过半）−15 −10 = −5', () => {
+  const s = sc3ok(SGYM, Object.assign({ questions: Q_GYM, answers: { rack: 'queue', coach: 'follow' }, extraPerVisit: 30 }, btn(3)));
+  deepEq(s.items.map((it) => it.points), [40, -10, -10, -15, -10]);
+  eq(s.total, -5); eq(s.capped, false); eq(s.tier, 'lose');
+});
+test('选择题：答了出明细（含题目、选项 key），0 分选项也出一条', () => {
+  const s = sc3ok(SGYM, { questions: Q_HAIR, answers: { barber: 'first', seat: 'push' } });
+  const sh = shopItems(s);
+  eq(sh.length, 2);
+  deepEq(sh[0], { group: 'shop', key: 'barber', label: '第一次见', points: 0, question: '你和这位理发师', option: 'first' });
+  deepEq(sh[1], { group: 'shop', key: 'seat', label: '从洗头推到结账', points: -10, question: '坐下以后', option: 'push' });
+  eq(s.total, 30); eq(s.tier, 'small');
+});
+test('选择题：每个选项的分值都按配置给（理发 7 个、健身 6 个选项逐一核对）', () => {
+  let n = 0;
+  for (const Q of [Q_HAIR, Q_GYM]) for (const q of Q) for (const o of q.options) {
+    const s = sc3ok(SGYM, { questions: Q, answers: { [q.key]: o.key } });
+    const sh = shopItems(s);
+    eq(sh.length, 1); eq(sh[0].key, q.key); eq(sh[0].label, o.label); eq(sh[0].points, o.points, q.title + '·' + o.label);
+    eq(s.total, 40 + o.points);
+    n++;
+  }
+  eq(n, 13);
+});
+test('选择题：不填 = 跳过（undefined / null / 空字符串 / 没有 answers / 没有 questions）', () => {
+  for (const a of [undefined, null, '', '  ']) {
+    const s = sc3ok(SGYM, { questions: Q_HAIR, answers: { barber: a } });
+    eq(shopItems(s).length, 0, JSON.stringify(a)); eq(s.total, 40);
+  }
+  eq(shopItems(sc3ok(SGYM, { questions: Q_HAIR })).length, 0, '不传 answers');
+  eq(shopItems(sc3ok(SGYM, { questions: Q_HAIR, answers: null })).length, 0, 'answers 为 null');
+  eq(shopItems(sc3ok(SGYM, { questions: null, answers: { barber: 'years' } })).length, 0, '没有题目时答案不计');
+  eq(shopItems(sc3ok(SGYM, { questions: [], answers: { barber: 'years' } })).length, 0, '题目为空数组');
+  const s = sc3ok(SGYM, { questions: Q_HAIR, answers: { seat: 'quiet' } });   // 只答第 2 题
+  deepEq(shopItems(s).map((it) => it.key), ['seat']); eq(s.total, 50);
+});
+test('选择题：不认识的题目 key 忽略，不报错', () => {
+  const s = sc3ok(SGYM, { questions: Q_HAIR, answers: { barber: 'years', nope: 'x', rack: 'free' } });
+  deepEq(shopItems(s).map((it) => it.key), ['barber']); eq(s.total, 55); eq(s.tier, 'rich');
+});
+test('选择题：答案不在选项里 → 报错（field = answers.题key，中文文案带题目）', () => {
+  for (const a of ['nope', 'free', 1, 15, true, {}, ['years']]) {
+    const x = sc3(SGYM, { questions: Q_HAIR, answers: { barber: a } });
+    eq(x.ok, false, JSON.stringify(a)); eq(x.score, null);
+    eq(x.errors.length, 1); eq(x.errors[0].field, 'answers.barber');
+    ok(x.errors[0].message.indexOf('你和这位理发师') >= 0 && x.errors[0].message.indexOf('不在选项里') >= 0, x.errors[0].message);
+  }
+});
+test('选择题：answers / questions 整体格式不对 → 报错', () => {
+  for (const a of ['years', 3, ['years']]) {
+    const x = sc3(SGYM, { questions: Q_HAIR, answers: a });
+    eq(x.ok, false); eq(x.errors[0].field, 'answers');
+  }
+  for (const q of ['abc', 3, {}, { barber: 1 }]) {
+    const x = sc3(SGYM, { questions: q, answers: {} });
+    eq(x.ok, false, JSON.stringify(q)); eq(x.errors[0].field, 'questions');
+  }
+});
+test('选择题：题目/选项配置非法 → 报错（field = questions.题key，文案带题目）', () => {
+  const opt = (o) => [{ key: 'q', title: '测试题', options: [Object.assign({ key: 'a', label: '甲', points: 5 }, o)] }];
+  const bads = [
+    ['分值是字符串', opt({ points: '5' })], ['分值 NaN', opt({ points: NaN })], ['分值 Infinity', opt({ points: Infinity })],
+    ['分值缺失', opt({ points: undefined })], ['分值 null', opt({ points: null })],
+    ['选项没文字', opt({ label: '' })], ['选项没 key', opt({ key: '' })], ['选项不是对象', [{ key: 'q', title: '测试题', options: [null] }]],
+    ['选项 key 重复', [{ key: 'q', title: '测试题', options: [{ key: 'a', label: '甲', points: 1 }, { key: 'a', label: '乙', points: 2 }] }]],
+    ['没有选项', [{ key: 'q', title: '测试题', options: [] }]], ['选项不是数组', [{ key: 'q', title: '测试题', options: 'a' }]]
+  ];
+  for (const [name, qs] of bads) {
+    const x = sc3(SGYM, { questions: qs, answers: { q: 'a' } });
+    eq(x.ok, false, name); eq(x.errors.length, 1, name); eq(x.errors[0].field, 'questions.q', name);
+    ok(/测试题/.test(x.errors[0].message), name + '：文案带题目 ' + x.errors[0].message);
+  }
+  // 题目本身缺 key / 缺标题 / 不是对象：报错，field 用题 key 或序号
+  for (const [qs, field] of [[[{ title: 'x', options: [] }], 'questions.0'], [[{ key: 'q', options: [] }], 'questions.q'], [[null], 'questions.0'], [['q'], 'questions.0']]) {
+    const x = sc3(SGYM, { questions: qs, answers: {} });
+    eq(x.ok, false, JSON.stringify(qs)); eq(x.errors[0].field, field);
+  }
+  const dup = sc3(SGYM, { questions: [Q_HAIR[0], Q_HAIR[0]], answers: {} });
+  eq(dup.ok, false); eq(dup.errors[0].field, 'questions.barber'); ok(/重复/.test(dup.errors[0].message));
+  // 选项分值可以是负数、0、小数；−0 记成 0
+  const fine = sc3ok(SGYM, { questions: [{ key: 'q', title: 't', options: [{ key: 'a', label: 'a', points: -0 }, { key: 'b', label: 'b', points: 2.5 }] }], answers: { q: 'a' } });
+  ok(Object.is(shopItems(fine)[0].points, 0), '−0 记成 0'); eq(fine.total, 40);
+  eq(sc3ok(SGYM, { questions: [{ key: 'q', title: 't', options: [{ key: 'b', label: 'b', points: 2.5 }] }], answers: { q: 'b' } }).total, 42.5);
+});
+test('多处错误一次全部报出（通勤、额外、答案、配置）', () => {
+  const x = sc3(SGYM, { commuteMin: -1, extraPerVisit: 'x', questions: [Q_HAIR[0], { key: 'bad', title: '坏题', options: [] }], answers: { barber: 'nope' } });
+  eq(x.ok, false);
+  deepEq(x.errors.map((e) => e.field).sort(), ['answers.barber', 'commuteMin', 'extraPerVisit', 'questions.bad']);
+});
+test('选择题与旧版 dims 同时传：都计入，dims 明细在前', () => {
+  const s = sc3ok(SGYM, { dims: CFG.shopDims.gym, ratings: { shower: 1, sell: -1 }, questions: Q_GYM, answers: { rack: 'wait', coach: 'none' } });
+  const sh = shopItems(s);
+  deepEq(sh.map((it) => [it.key, it.points]), [['sell', -10], ['shower', 8], ['rack', 0], ['coach', 10]]);
+  eq(s.total, 40 - 10 + 8 + 0 + 10); eq(s.tier, 'tasty');
+  // 只有 dims（其他 6 类的老用法）仍然可用
+  eq(sc3ok(SGYM, { dims: CFG.shopDims.gym, ratings: { shower: 1 } }).total, 48);
+});
+test('不修改传入的题目、答案对象', () => {
+  const qs = JSON.parse(JSON.stringify(Q_HAIR)), ans = { barber: 'years', seat: 'push' };
+  const q0 = JSON.stringify(qs), a0 = JSON.stringify(ans);
+  sc3ok(SGYM, { questions: qs, answers: ans });
+  eq(JSON.stringify(qs), q0); eq(JSON.stringify(ans), a0);
+});
+test('通勤按钮：有 commuteLabel 时明细写按钮文字 + 约 X 分钟，分值按代表分钟', () => {
+  COMMUTE_BTNS.forEach((b, i) => {
+    const s = sc3ok(SGYM, btn(i));
+    const it = s.items.find((x) => x.group === 'road');
+    eq(it.label, b.label + '（约 ' + b.min + ' 分钟）'); eq(it.points, b.points, b.label); eq(it.key, 'commute');
+    eq(s.commuteMin, b.min); eq(s.roadMinutesTotal, 104 * 2 * b.min);
+  });
+  // 文字前后空格去掉
+  eq(sc3ok(SGYM, { commuteMin: 5, commuteLabel: '  🚶 下楼就到 ' }).items[1].label, '🚶 下楼就到（约 5 分钟）');
+});
+test('通勤：没有 commuteLabel（或为空）时保持“单程 X 分钟”；自己填的分钟也照常', () => {
+  for (const lab of [undefined, null, '', '   ']) {
+    const it = sc3ok(SGYM, { commuteMin: 15, commuteLabel: lab }).items.find((x) => x.group === 'road');
+    eq(it.label, '单程 15 分钟', JSON.stringify(lab)); eq(it.points, 5);
+  }
+  const typed = sc3ok(SGYM, { commuteMin: '12' }).items.find((x) => x.group === 'road');
+  eq(typed.label, '单程 12 分钟'); eq(typed.points, 5);
+  eq(sc3ok(SGYM, { commuteMin: 25.4 }).items.find((x) => x.group === 'road').label, '单程 25 分钟');
+});
+test('通勤：只有按钮文字、没有分钟 → 不出这一条；文字不是字符串 → 报错', () => {
+  eq(sc3ok(SGYM, { commuteLabel: '🚶 下楼就到' }).items.some((x) => x.group === 'road'), false);
+  eq(sc3ok(SGYM, { commuteMin: '', commuteLabel: '🚶 下楼就到' }).items.some((x) => x.group === 'road'), false);
+  for (const lab of [5, {}, ['a'], true]) {
+    const x = sc3(SGYM, { commuteMin: 5, commuteLabel: lab });
+    eq(x.ok, false, JSON.stringify(lab)); eq(x.errors[0].field, 'commuteLabel');
+  }
+});
+test('通勤按钮越近分越高：同一张卡 4 个按钮总分 50 / 45 / 35 / 30', () => {
+  deepEq(COMMUTE_BTNS.map((_, i) => sc3ok(SGYM, btn(i)).total), [50, 45, 35, 30]);
+});
+
+// ─── 真实样本（资料/kimi-6-理发卡样本.md、资料/kimi-7-健身卡样本.md）当手算基准 ───
+/*
+ * 理发 #4 湖北武汉：储值卡 充 3000，3.8 折；美发师平时剪一次 90 元；每月 1 次；没有有效期
+ *   每次扣款      = 90 × 0.38 = 34.2 元
+ *   N（不取整）   = 3000 ÷ 34.2 = 87.72 → N = 87 次；尾差 = 3000 − 87 × 34.2 = 3000 − 2975.4 = 24.6 元
+ *   k             = 87 次（没有有效期，次数先用完）
+ *   真实单次成本  = 3000 ÷ 87 = 34.48 元（≈ 平时价的 3.8 折）
+ *   回本次数      = ⌈3000 ÷ 90⌉ = ⌈33.33⌉ = 34 次
+ *   回本线        = 34 × 30.44 = 1034.96 天 ≈ 34 个月 > 12 个月 → 🟡
+ *   用完          = 87 × 30.44 = 2648.28 天 = 87 个月 = 7 年 3 个月 > 5 年
+ *   全程对比      = 90 × 87 − 3000 = 7830 − 3000 = +4830 元
+ *   评分（不答题、不填通勤/额外）：黄灯 +10，5 年以上用完 −5 → +5 → 白忙卡 meh
+ *   评分（剪了好几年 +15，从洗头推到结账 −10，骑车一会儿 15 分钟 +5）：+10 −5 +5 +15 −10 = +15 → meh
+ *   评分（剪了好几年 +15，安静剪完 +10，下楼就到 +10）：+10 −5 +10 +15 +10 = +40 → 真香卡 tasty
+ */
+const S_WUHAN4 = { type: 'stored', P: 3000, u: 90, d: 0.38, f: MON1 };
+test('真实样本 理发 #4 武汉：87 次、34.5 元、回本 34 次、黄灯、5 年以上用完', () => {
+  const r = R(S_WUHAN4);
+  near(r.stored.charge, 34.2); eq(r.N, 87); eq(r.k, 87); eq(r.limitedBy, 'count'); near(r.stored.leftover, 24.6, 1e-9);
+  near(r.unitCost, 3000 / 87); near(r.unitCost, 34.4828, 1e-5); eq(C.fmt.money(r.unitCost), '34.5'); eq(C.fmt.discount(r.effectiveDiscount), '3.8 折');
+  eq(r.paybackCount, 34); near(r.paybackDays, 1034.96); eq(r.light, 'yellow'); eq(r.lightReason, 'slowPayBack');
+  near(r.endDays, 2648.28); eq(r.endReason, 'usedUp'); eq(C.fmt.duration(r.endDays), '7 年 3 个月');
+  near(r.diffFull, 4830);
+});
+test('真实样本 理发 #4 武汉：评分 +5 / +15 / +40', () => {
+  let s = sc3ok(S_WUHAN4, { questions: Q_HAIR, answers: {} });
+  deepEq(s.items.map((it) => [it.key, it.points]), [['yellow', 10], ['longCard', -5]]);
+  eq(s.total, 5); eq(s.tier, 'meh');
+  s = sc3ok(S_WUHAN4, Object.assign({ questions: Q_HAIR, answers: { barber: 'years', seat: 'push' } }, btn(1)));
+  deepEq(s.items.map((it) => it.points), [10, -5, 5, 15, -10]);
+  eq(s.items[2].label, '🚲 骑车一会儿（约 15 分钟）');
+  eq(s.total, 15); eq(s.raw, 15); eq(s.tier, 'meh'); eq(s.roadMinutesTotal, 87 * 2 * 15);
+  s = sc3ok(S_WUHAN4, Object.assign({ questions: Q_HAIR, answers: { barber: 'years', seat: 'quiet' } }, btn(0)));
+  eq(s.total, 40); eq(s.tier, 'tasty');
+});
+/*
+ * 理发 #48 北京：储值卡 充 500，7 折；原价 58 元；每月 1 次；没有有效期
+ *   每次扣款      = 58 × 0.7 = 40.6 元
+ *   N             = 500 ÷ 40.6 = 12.32 → 12 次；尾差 = 500 − 12 × 40.6 = 500 − 487.2 = 12.8 元
+ *   k = 12；真实单次成本 = 500 ÷ 12 = 41.67 元（≈ 7.2 折）
+ *   回本次数      = ⌈500 ÷ 58⌉ = ⌈8.62⌉ = 9 次；回本线 = 9 × 30.44 = 273.96 天 ≈ 9 个月 ≤ 12 个月 → 🟢
+ *   用完          = 12 × 30.44 = 365.28 天 = 1 年（不到 5 年，不扣分）
+ *   全程对比      = 58 × 12 − 500 = 696 − 500 = +196 元
+ *   评分（不答题）：+40 → 真香卡 tasty
+ *   评分（第一次见 0，问了一句要不要烫 0，要坐地铁 30 分钟 −5）：+40 − 5 + 0 + 0 = +35 → 小赚卡 small
+ *   亏一点卡组合：跨半个城 −10，每次额外 30 元（30 ÷ 58 = 52% > 一半）−10，上次剪完想戴帽子 −15，从洗头推到结账 −10
+ *                 +40 −10 −10 −15 −10 = −5 → lose（能回本，但总分是负的）
+ */
+const S_BJ48 = { type: 'stored', P: 500, u: 58, d: 0.7, f: MON1 };
+test('真实样本 理发 #48 北京：12 次、41.7 元、回本 9 次、绿灯', () => {
+  const r = R(S_BJ48);
+  near(r.stored.charge, 40.6); eq(r.N, 12); eq(r.k, 12); near(r.stored.leftover, 12.8, 1e-9);
+  near(r.unitCost, 500 / 12); eq(C.fmt.money(r.unitCost), '41.7'); eq(C.fmt.discount(r.effectiveDiscount), '7.2 折');
+  eq(r.paybackCount, 9); near(r.paybackDays, 273.96); eq(r.light, 'green');
+  near(r.endDays, 365.28); eq(C.fmt.duration(r.endDays), '1 年'); near(r.diffFull, 196);
+  eq(r.leftoverCausesRed, false);
+});
+test('真实样本 理发 #48 北京：评分 +40 / +35 / 亏一点卡 −5', () => {
+  let s = sc3ok(S_BJ48, { questions: Q_HAIR });
+  eq(s.items.length, 1); eq(s.total, 40); eq(s.tier, 'tasty');
+  s = sc3ok(S_BJ48, Object.assign({ questions: Q_HAIR, answers: { barber: 'first', seat: 'ask' } }, btn(2)));
+  deepEq(s.items.map((it) => it.points), [40, -5, 0, 0]);
+  deepEq(shopItems(s).map((it) => it.label), ['第一次见', '问了一句要不要烫']);
+  eq(s.total, 35); eq(s.tier, 'small');
+  s = sc3ok(S_BJ48, Object.assign({ questions: Q_HAIR, answers: { barber: 'hat', seat: 'push' }, extraPerVisit: 30 }, btn(3)));
+  deepEq(s.items.map((it) => it.points), [40, -10, -10, -15, -10]);
+  near(s.extraRatio, 30 / 58); near(s.realCost, 500 / 12 + 30);
+  eq(s.total, -5); eq(s.capped, false); eq(s.tier, 'lose');
+});
+/*
+ * 健身 #56 浙江湖州（社区小健身房）：年卡 700 元，门票 10 元一次，期限 12 个月 = 365.28 天
+ *   每周 2 次：f × W = 2/7 × 365.28 = 104.37 → k = 104 次
+ *             单次成本 = 700 ÷ 104 = 6.73 元；回本次数 = ⌈700 ÷ 10⌉ = 70 次
+ *             回本线 = 70 ÷ (2/7) = 245 天 ≈ 8 个月 ≤ 12 个月 → 🟢；全程对比 = 10 × 104 − 700 = +340 元
+ *             评分（下楼就到 +10，深蹲架随便用 +15，没人打扰 +10）：40 + 10 + 15 + 10 = 75 → 这卡办得明白 master（满分组合）
+ *             评分（同上，但骑车 15 分钟 +5）：40 + 5 + 15 + 10 = 70 → 正好 master
+ *             评分（骑车 +5，随便用 +15，偶尔问一句私教 0）：40 + 5 + 15 + 0 = 60 → 赚麻了卡 rich
+ *   每周 1 次：f × W = 365.28 ÷ 7 = 52.18 → k = 52 次 < 回本 70 次 → 🔴
+ *             单次成本 = 700 ÷ 52 = 13.46 元（比门票还贵）；全程对比 = 520 − 700 = −180 元
+ *             评分（不答题）：−40 → 血亏卡 blood
+ *             评分（同样全选最好 + 下楼就到）：−40 + 10 + 15 + 10 = −5 → 仍是 blood（≤ −1）
+ *   要回本至少每周 70 ÷ 365.28 × 7 = 1.34 次
+ */
+const S_HUZHOU56 = { type: 'period', P: 700, u: 10, f: W2, validityDays: C.months(12) };
+test('真实样本 健身 #56 湖州：每周 2 次 104 次、6.7 元、回本 70 次、绿灯', () => {
+  const r = R(S_HUZHOU56);
+  eq(r.k, 104); eq(r.limitedBy, 'time'); near(r.unitCost, 700 / 104); eq(C.fmt.money(r.unitCost), '6.7');
+  eq(r.paybackCount, 70); near(r.paybackDays, 245); eq(r.light, 'green'); near(r.diffFull, 340);
+  near(r.minFreq.perWeek, 70 / 365.28 * 7); eq(r.minFreq.meets, true);
+});
+test('真实样本 健身 #56 湖州：满分组合 75 → master；骑车 15 分钟正好 70 → master；60 → rich', () => {
+  let s = sc3ok(S_HUZHOU56, Object.assign({ questions: Q_GYM, answers: { rack: 'free', coach: 'none' } }, btn(0)));
+  deepEq(s.items.map((it) => it.points), [40, 10, 15, 10]);
+  eq(s.total, 75); eq(s.tier, 'master');
+  s = sc3ok(S_HUZHOU56, Object.assign({ questions: Q_GYM, answers: { rack: 'free', coach: 'none' } }, btn(1)));
+  eq(s.total, 70); eq(s.tier, 'master');
+  s = sc3ok(S_HUZHOU56, Object.assign({ questions: Q_GYM, answers: { rack: 'free', coach: 'ask' } }, btn(1)));
+  eq(s.total, 60); eq(s.tier, 'rich');
+});
+test('真实样本 健身 #56 湖州：每周 1 次 52 次 < 回本 70 次 → 红灯、blood、总分 ≤ −1', () => {
+  const card = Object.assign({}, S_HUZHOU56, { f: W1 });
+  const r = R(card);
+  eq(r.k, 52); eq(r.paybackCount, 70); eq(r.canPayBack, false); eq(r.light, 'red'); eq(r.lightReason, 'cannotPayBack');
+  near(r.unitCost, 700 / 52); eq(C.fmt.money(r.unitCost), '13.5'); near(r.diffFull, -180); eq(r.minFreq.meets, false);
+  let s = sc3ok(card, { questions: Q_GYM });
+  eq(s.total, -40); eq(s.tier, 'blood');
+  s = sc3ok(card, Object.assign({ questions: Q_GYM, answers: { rack: 'free', coach: 'none' } }, btn(0)));
+  eq(s.raw, -5); eq(s.total, -5); ok(s.total <= -1); eq(s.tier, 'blood');
+});
+/*
+ * 健身 #59 浙江温州（社区百姓健身房）：年卡 365 元，单次 2 元，期限 1 年 = 365.28 天，每周 3 次
+ *   f × W = 3/7 × 365.28 = 156.55 → k = 156 次
+ *   单次成本 = 365 ÷ 156 = 2.34 元（比单次 2 元还贵）
+ *   回本次数 = ⌈365 ÷ 2⌉ = ⌈182.5⌉ = 183 次 > 156 → 🔴；全程对比 = 2 × 156 − 365 = −53 元
+ *   要回本至少每周 183 ÷ 365.28 × 7 = 3.507 次 → 向上取 1 位 = “每周去 3.6 次”
+ *   评分：−40 → blood；全选最好 + 下楼就到也只有 −5 → blood
+ */
+const S_WZ59 = { type: 'period', P: 365, u: 2, f: W3, validityDays: C.months(12) };
+test('真实样本 健身 #59 温州：每周 3 次也回不了本 → 红灯、blood', () => {
+  const r = R(S_WZ59);
+  eq(r.k, 156); near(r.unitCost, 365 / 156); eq(C.fmt.money(r.unitCost), '2.3');
+  eq(r.paybackCount, 183); eq(r.light, 'red'); near(r.diffFull, -53);
+  near(r.minFreq.perWeek, 183 / 365.28 * 7); eq(C.fmt.minFreq(r.minFreq.perDay).text, '每周去 3.6 次');
+  const s0 = sc3ok(S_WZ59, { questions: Q_GYM });
+  eq(s0.total, -40); eq(s0.tier, 'blood');
+  const s = sc3ok(S_WZ59, Object.assign({ questions: Q_GYM, answers: { rack: 'free', coach: 'none' } }, btn(0)));
+  eq(s.total, -5); eq(s.tier, 'blood');
+});
+/*
+ * 健身 #31 四川成都（连锁健身房私教）：22 节课包，合同小计 11111 元；单买一节 300 元（同店 #30）；
+ *   有效期 2024-11-11 至 2025-04-14，按 154 天算；每周 1 节
+ *   N = 22；f × W = 154 ÷ 7 = 22 → 时间上正好 22 节；k = min(22, 22) = 22（次数先用完）
+ *   真实单次成本 = 11111 ÷ 22 = 505.05 元（≈ 单买价的 16.8 折，比单买还贵）
+ *   回本次数 = ⌈11111 ÷ 300⌉ = ⌈37.04⌉ = 38 节 > 22 → 🔴；全程对比 = 300 × 22 − 11111 = −4511 元
+ *   22 节全上完也只值 300 × 22 = 6600 元 < 11111：频率再高也回不了本
+ *   评分（要坐地铁 −5，等一会儿 0，从进门跟到更衣室 −10）：−40 −5 + 0 −10 = −55 → blood
+ */
+const S_CD31 = { type: 'count', P: 11111, paidCount: 22, u: 300, f: W1, validityDays: 154 };
+test('真实样本 健身 #31 成都私教：22 节、505 元一节、回本要 38 节 → 红灯、blood', () => {
+  const x = before(S_CD31);
+  ok(x.ok); ok(x.warnings.some((w) => w.code === 'countPricierThanSingle'), '提示：全部用完每节也比单买贵');
+  const r = x.result;
+  eq(r.N, 22); eq(r.capByTime, 22); eq(r.k, 22); eq(r.limitedBy, 'count'); eq(r.wasted, 0);
+  near(r.unitCost, 11111 / 22); eq(C.fmt.money(r.unitCost), '505'); eq(C.fmt.discount(r.effectiveDiscount), '16.8 折');
+  eq(r.paybackCount, 38); eq(r.canPayBack, false); eq(r.light, 'red'); near(r.diffFull, -4511);
+  near(r.endDays, 154); eq(r.endReason, 'usedUp');
+  eq(r.minFreq.feasible, false); near(r.minFreq.fullUseValue, 6600);
+  const s = sc3ok(S_CD31, Object.assign({ questions: Q_GYM, answers: { rack: 'wait', coach: 'follow' } }, btn(2)));
+  deepEq(s.items.map((it) => it.points), [-40, -5, 0, -10]);
+  eq(s.total, -55); eq(s.capped, false); eq(s.tier, 'blood');
+});
+
+test('config.js 的题目、通勤按钮与用户确认的分值一致（页面配置存在时核对）', () => {
+  if (!CFG.shopQuestions) { console.log('  （config.js 还没有 shopQuestions，跳过核对）'); return; }
+  for (const [cat, Q] of [['hair', Q_HAIR], ['gym', Q_GYM]]) {
+    const cq = CFG.shopQuestions[cat];
+    ok(Array.isArray(cq), cat + ' 有题目');
+    deepEq(cq.map((q) => q.options.map((o) => o.points)), Q.map((q) => q.options.map((o) => o.points)), cat + ' 分值');
+    deepEq(cq.map((q) => q.title), Q.map((q) => q.title), cat + ' 题目');
+    ok(C.scoreCard(R(SGYM), { questions: cq, answers: {} }).ok, cat + ' 配置能通过校验');
+    const best = cq.reduce((a, q) => a + Math.max(...q.options.map((o) => o.points)), 0);
+    eq(C.SCORE.money.green + C.SCORE.commute[0].points + best, 75, cat + ' 满分 75，够得着 master');
+  }
+  if (CFG.commuteOptions) {
+    eq(CFG.commuteOptions.length, 4);
+    CFG.commuteOptions.forEach((o, i) => {
+      const s = sc3ok(SGYM, { commuteMin: o.min, commuteLabel: o.label });
+      eq(s.items[1].points, COMMUTE_BTNS[i].points, o.label + ' 分值');
+    });
+  }
+});
+
+// ─── 随机 / 性质 ───
+function randQuestions() {
+  const n = randInt(0, 3), qs = [];
+  for (let i = 0; i < n; i++) {
+    const m = randInt(1, 4), options = [];
+    for (let j = 0; j < m; j++) options.push({ key: 'o' + j, label: '选项' + j, points: randInt(-30, 60) });
+    qs.push({ key: 'q' + i, title: '题' + i, options });
+  }
+  return qs;
+}
+test('随机 20000 组：总分 = 明细之和（未封顶时）、红灯一定 blood 且 ≤ −1、档位与手算一致、选择题明细与答案一一对应', () => {
+  let checked = 0, reds = 0, capped = 0;
+  const seenTiers = new Set();
+  for (let t = 0; t < 20000; t++) {
+    const b = before(randCard()); if (!b.ok) continue;
+    const opts = {};
+    const which = rnd();
+    opts.questions = which < 0.3 ? Q_HAIR : which < 0.6 ? Q_GYM : randQuestions();
+    opts.answers = {};
+    for (const q of opts.questions) { const r = rnd(); if (r < 0.8) opts.answers[q.key] = pick(q.options).key; else if (r < 0.9) opts.answers[q.key] = null; }
+    if (rnd() < 0.3) { opts.dims = CFG.shopDims.gym; opts.ratings = {}; opts.dims.forEach((d) => { opts.ratings[d.key] = pick([1, 0, -1, undefined]); }); }
+    if (rnd() < 0.7) { if (rnd() < 0.6) Object.assign(opts, btn(randInt(0, 3))); else opts.commuteMin = randInt(0, 120); }
+    if (rnd() < 0.5) opts.extraPerVisit = round2(rnd() * b.result.input.u);
+    const x = C.scoreCard(b.result, opts);
+    ok(x.ok, '合法输入一定出分');
+    const s = x.score;
+    allFinite(s);
+    eq(s.raw, sumItems(s), 'raw = 明细之和');
+    const answered = opts.questions.filter((q) => opts.answers[q.key] !== undefined && opts.answers[q.key] !== null);
+    const qItems = s.items.filter((it) => it.question !== undefined);
+    eq(qItems.length, answered.length, '答了几题出几条');
+    answered.forEach((q, i) => {
+      const o = q.options.find((oo) => oo.key === opts.answers[q.key]);
+      eq(qItems[i].key, q.key); eq(qItems[i].points, o.points); eq(qItems[i].label, o.label);
+    });
+    if (b.result.light === 'red') {
+      reds++; if (s.capped) capped++;
+      eq(s.tier, 'blood', '红灯一定 blood'); ok(s.total <= -1, '红灯 ≤ −1');
+      eq(s.total, Math.min(s.raw, -1)); eq(s.capped, s.raw > -1);
+    } else {
+      eq(s.total, s.raw, '未封顶时总分 = 明细之和'); eq(s.capped, false);
+      eq(s.tier, handTier(s.total)); ok(s.tier !== 'blood', '非红灯不会是 blood');
+    }
+    eq(s.tier, C.scoreTier(s.total, b.result.light));
+    seenTiers.add(s.tier);
+    if (opts.commuteMin !== undefined) {
+      const road = s.items.find((it) => it.group === 'road');
+      eq(road.label, opts.commuteLabel ? opts.commuteLabel + '（约 ' + opts.commuteMin + ' 分钟）' : '单程 ' + opts.commuteMin + ' 分钟');
+    }
+    checked++;
+  }
+  ok(checked > 10000, '有效样本足够多'); ok(reds > 500, '红灯样本足够多'); ok(capped > 50, '封顶样本足够多 ' + capped);
+  eq(seenTiers.size, 7, '7 个档位都覆盖到');
+});
+test('档位随总分单调：总分越高档位不变差（−200 到 200，步长 0.25）；红灯恒为最差档', () => {
+  let prev = null;
+  for (let t = -200; t <= 200; t += 0.25) {
+    for (const light of ['green', 'yellow']) {
+      const k = C.scoreTier(t, light);
+      ok(k in TIER_RANK, k); eq(k, handTier(t));
+    }
+    const k = C.scoreTier(t, 'green');
+    if (prev !== null) ok(TIER_RANK[k] <= TIER_RANK[prev], t + ' 分档位不应比 ' + (t - 0.25) + ' 分差');
+    prev = k;
+    eq(TIER_RANK[C.scoreTier(t, 'red')], C.SCORE.tierOrder.length - 1, '红灯最差');
+  }
+});
+test(`换成更高分的选项：总分不降、档位不变差（随机 ${N_PAIRS} 组）`, () => {
+  for (let t = 0; t < N_PAIRS; t++) {
+    const b = before(randCard()); if (!b.ok) continue;
+    const Q = pick([Q_HAIR, Q_GYM]);
+    const ans = {}; Q.forEach((q) => { ans[q.key] = pick(q.options).key; });
+    const q = pick(Q);
+    const cur = q.options.find((o) => o.key === ans[q.key]);
+    const nxt = pick(q.options.filter((o) => o.points >= cur.points));
+    const ans2 = Object.assign({}, ans, { [q.key]: nxt.key });
+    const base = Object.assign({ questions: Q }, rnd() < 0.5 ? btn(randInt(0, 3)) : {});
+    const s1 = C.scoreCard(b.result, Object.assign({}, base, { answers: ans })).score;
+    const s2 = C.scoreCard(b.result, Object.assign({}, base, { answers: ans2 })).score;
+    ok(s2.total >= s1.total, '总分不降'); ok(TIER_RANK[s2.tier] <= TIER_RANK[s1.tier], '档位不变差');
+    if (b.result.light !== 'red') eq(s2.total - s1.total, nxt.points - cur.points);
+  }
+});
+
+// ───────────────────────── N 横向比较：和同类真实卡比价格 ─────────────────────────
+group('N 横向比较');
+const SAMPLES = require('../js/samples.js').samples;
+const cmp = (card, opts, samples) => C.compareCard(R(card), samples || SAMPLES, opts);
+function cmpOk(card, opts, samples) {
+  const x = cmp(card, opts, samples);
+  if (!x.ok) fail('意外的比较错误：' + JSON.stringify(x.errors));
+  if (!x.available) fail('意外的“没有样本”：' + x.reason);
+  return x;
+}
+const ids = (arr) => arr.map((it) => it.id);
+const VERDICT_RANK = {}; C.COMPARE.verdictOrder.forEach((k, i) => { VERDICT_RANK[k] = i; });   // 0 最好
+const gymPeriod = (P, months, extra) => Object.assign({ type: 'period', P, u: 50, f: W2, validityDays: months * M }, extra || {});
+const hairStored = (P, G, d) => { const c = { type: 'stored', P, u: 60, f: MON1 }; if (G !== undefined) c.G = G; if (d !== undefined) c.d = d; return c; };
+/** 自造样本：健身年卡，只看总价 */
+const fakeYear = (prices) => prices.map((P, i) => ({ id: 'X' + (i + 1), group: 'gymYear', P, months: 12, store: 'commercial' }));
+
+test('样本数据：id 不重复、组名认识、指标都算得出、健身都有店型', () => {
+  const known = ['hairStored', 'hairCount', 'gymMonth', 'gymQuarter', 'gymHalf', 'gymYear', 'gymTwoYear', 'gymPT'];
+  eq(new Set(SAMPLES.map((s) => s.id)).size, SAMPLES.length, 'id 不重复');
+  for (const s of SAMPLES) {
+    ok(known.indexOf(s.group) >= 0, s.id + ' 组名');
+    ok(typeof s.P === 'number' && s.P > 0, s.id + ' P');
+    if (s.group === 'hairStored') ok(s.d > 0 && s.d <= 1 && s.G >= 0, s.id + ' 折扣/赠送');
+    if (s.group === 'hairCount' || s.group === 'gymPT') ok(Number.isInteger(s.count) && s.count > 0, s.id + ' 次数');
+    if (s.group.indexOf('gym') === 0) ok(s.store === 'budget' || s.store === 'commercial', s.id + ' 店型');
+    if (/^gym(Month|Quarter|Half|Year|TwoYear)$/.test(s.group)) ok(s.months > 0, s.id + ' 月数');
+  }
+  const count = (g) => SAMPLES.filter((s) => s.group === g).length;
+  deepEq(known.map(count), [20, 12, 9, 6, 2, 12, 2, 8], '各组张数');
+});
+test('常量：5 个结论的分界、顺序、店型最少 4 张、样本少于 5 张算“少”', () => {
+  deepEq(C.COMPARE.verdicts.map((v) => [v.key, v.min === -Infinity ? '-inf' : v.min]), [['bigWin', 0.8], ['win', 0.6], ['even', 0.4], ['smallLoss', 0.2], ['loss', '-inf']]);
+  deepEq(C.COMPARE.verdictOrder, ['bigWin', 'win', 'even', 'smallLoss', 'loss']);
+  eq(C.COMPARE.storeMin, 4); eq(C.COMPARE.fewBelow, 5); eq(C.COMPARE.hairMinN, 5); eq(C.COMPARE.ptMinPerVisit, 100);
+  deepEq(C.COMPARE.hairWindow, { lo: 0.5, hi: 2 }); eq(C.COMPARE.monthTolerance, 0.1);
+});
+
+/*
+ * 手算基准 ① 健身年卡 1580 元，不选店型
+ *   有效期 12 个月 → 组 gymYear（12 张）：999 6880 499 380 2388 1580 1580 899 1990 1588 700 365
+ *   比 1580 贵的：1588、1990、2388、6880 = 4 张；一样的：1580 × 2；比它便宜的：999 499 380 899 700 365 = 6 张
+ *   cheaper = 4 + 0.5 × 2 = 5；share = 5 ÷ 12 = 0.4167 → ≥ 0.4 → 差不多 even
+ */
+const Y1580 = gymPeriod(1580, 12);
+test('手算 ① 健身年卡 1580、不选店型：5/12 → 差不多', () => {
+  const x = cmpOk(Y1580, { categoryId: 'gym' });
+  eq(x.group, 'gymYear'); eq(x.metricKind, 'total'); eq(x.mine, 1580);
+  eq(x.n, 12); eq(x.cheaperCount, 4); eq(x.equalCount, 2); eq(x.pricierCount, 6);
+  near(x.share, 5 / 12); eq(x.verdict, 'even'); eq(x.few, false);
+  eq(x.filteredByStore, false); eq(x.storeFallback, false);
+  deepEq(ids(x.items), ['G59', 'G26', 'G19', 'G56', 'G46', 'G10', 'G30', 'G33', 'G52', 'G49', 'G28', 'G15'], '从便宜到贵，同价按 id');
+  deepEq(ids(x.nearest), ['G30', 'G33', 'G52'], '最接近：两张 1580，再 1588');
+  eq(x.min, 365); eq(x.max, 6880);
+  eq(x.items[0].place, '温州'); eq(x.items[0].metric, 365); eq(x.items[0].url, SAMPLES.find((s) => s.id === 'G59').url, '带原样本字段');
+});
+/*
+ * 手算基准 ② 同一张卡，店型 commercial
+ *   商业年卡 6 张（≥ 4 张，用它）：6880 2388 1580 1580 1990 1588
+ *   比它贵：1588、1990、2388、6880 = 4；一样 2；cheaper = 5；share = 5 ÷ 6 = 0.833 → ≥ 0.8 → 大赚 bigWin
+ */
+test('手算 ② 同卡、商业健身房：5/6 → 大赚', () => {
+  const x = cmpOk(Y1580, { categoryId: 'gym', store: 'commercial' });
+  eq(x.n, 6); eq(x.cheaperCount, 4); eq(x.equalCount, 2); eq(x.pricierCount, 0);
+  near(x.share, 5 / 6); eq(x.verdict, 'bigWin'); eq(x.filteredByStore, true); eq(x.storeFallback, false);
+  ok(x.items.every((it) => it.store === 'commercial'));
+});
+/*
+ * 手算基准 ③ 同一张卡，店型 budget
+ *   平价年卡 6 张：999 499 380 899 700 365，全都比 1580 便宜 → cheaper = 0；share = 0 → 亏了 loss
+ */
+test('手算 ③ 同卡、平价·社区健身房：0/6 → 亏了', () => {
+  const x = cmpOk(Y1580, { categoryId: 'gym', store: 'budget' });
+  eq(x.n, 6); eq(x.cheaperCount, 0); eq(x.equalCount, 0); eq(x.pricierCount, 6);
+  eq(x.share, 0); eq(x.verdict, 'loss'); eq(x.filteredByStore, true);
+  eq(x.max, 999);
+});
+/*
+ * 手算基准 ④ 理发储值卡 充 1000、7 折（不送）→ 你的指标 = 1000 ÷ 1000 × 0.7 = 0.7
+ *   窗口：充值金额 500～2000（含边界），按 samples.js 实算 12 张：
+ *     H3 2000×5 折 = 0.5   H15 1500×5 折 = 0.5   H51 1000×5 折 = 0.5
+ *     H2 / H14 / H23 1000×6 折 = 0.6   H29 2000×6 折 = 0.6
+ *     H26 1000 送 500 = 1000 ÷ 1500 = 0.6667
+ *     H13 500×7 折、H28 1000×7 折、H48 500×7 折 = 0.7（和你一样）
+ *     H27 500 送 200 = 500 ÷ 700 = 0.7143（唯一比你贵）
+ *   cheaper = 1 + 0.5 × 3 = 2.5；share = 2.5 ÷ 12 = 0.2083 → ≥ 0.2 → 小亏 smallLoss
+ */
+test('手算 ④ 理发储值卡 1000 打 7 折：窗口 500～2000 共 12 张，2.5/12 → 小亏', () => {
+  const x = cmpOk(hairStored(1000, undefined, 0.7), { categoryId: 'hair' });
+  eq(x.group, 'hairStored'); eq(x.metricKind, 'discount'); near(x.mine, 0.7);
+  deepEq(x.pWindow, { lo: 500, hi: 2000 }); eq(x.windowFallback, false);
+  deepEq(ids(x.items), ['H3', 'H15', 'H51', 'H2', 'H14', 'H23', 'H29', 'H26', 'H13', 'H28', 'H48', 'H27']);
+  near(x.items.find((it) => it.id === 'H26').metric, 1000 / 1500); near(x.items.find((it) => it.id === 'H27').metric, 500 / 700);
+  eq(x.n, 12); eq(x.cheaperCount, 1); eq(x.equalCount, 3); eq(x.pricierCount, 8);
+  near(x.share, 2.5 / 12); eq(x.verdict, 'smallLoss');
+  deepEq(ids(x.nearest), ['H13', 'H28', 'H48']);
+  near(x.min, 0.5); near(x.max, 500 / 700);
+});
+/*
+ * 手算基准 ⑤ 私教 22 节 11111 元 → 每节 505.05 元（≥ 100，算私教）→ 组 gymPT（8 张）
+ *   每节：G29 400、G31 505.05（就是这张卡本身）、G35 217.4、G37 350、G38 400、G39 181.8、G41 280、G43 250
+ *   比它贵 0 张，一样 1 张 → cheaper = 0.5；share = 0.5 ÷ 8 = 0.0625 → 亏了 loss
+ */
+test('手算 ⑤ 私教 22 节 11111：每节 505，0.5/8 → 亏了', () => {
+  const x = cmpOk({ type: 'count', P: 11111, paidCount: 22, u: 300, f: W1, validityDays: 154 }, { categoryId: 'gym' });
+  eq(x.group, 'gymPT'); eq(x.metricKind, 'perVisit'); near(x.mine, 11111 / 22);
+  eq(x.n, 8); eq(x.cheaperCount, 0); eq(x.equalCount, 1); eq(x.pricierCount, 7);
+  near(x.share, 0.5 / 8); eq(x.verdict, 'loss');
+  deepEq(ids(x.items), ['G39', 'G35', 'G43', 'G41', 'G37', 'G29', 'G38', 'G31']);
+  deepEq(ids(x.nearest), ['G31', 'G29', 'G38']);
+  near(x.min, 4000 / 22); near(x.max, 11111 / 22);
+});
+
+test('选组：理发次卡 300 元 10 次（每次 30）→ hairCount 12 张，比它贵 2、一样 2 → 3/12 → 小亏', () => {
+  // 每次：H8 39.8、H9 19.95、H10 7.6、H12 12、H18 12.3、H20 25、H21 30、H22 35、H24 10、H52 30、H53 19.9、H54 25
+  const x = cmpOk({ type: 'count', P: 300, paidCount: 10, u: 40, f: W1 }, { categoryId: 'hair' });
+  eq(x.group, 'hairCount'); eq(x.metricKind, 'perVisit'); eq(x.mine, 30);
+  eq(x.n, 12); eq(x.cheaperCount, 2); eq(x.equalCount, 2); near(x.share, 3 / 12); eq(x.verdict, 'smallLoss');
+  // 赠送次数也摊进去：付 9 次 + 送 1 次，同样每次 30
+  const y = cmpOk({ type: 'count', P: 300, paidCount: 9, giftCount: 1, u: 40, f: W1 }, { categoryId: 'hair' });
+  eq(y.mine, 30); eq(y.share, x.share);
+});
+test('选组：期限卡月数归组（与 1/3/6/12/24 相差 ≤ 10%），含 ±10% 边界', () => {
+  const cases = [
+    [0.9, 'gymMonth'], [1, 'gymMonth'], [1.1, 'gymMonth'], [0.89, 'gymPerMonth'], [1.11, 'gymPerMonth'], [1.5, 'gymPerMonth'],
+    [2.7, 'gymQuarter'], [3.3, 'gymQuarter'], [2.69, 'gymPerMonth'], [3.31, 'gymPerMonth'],
+    [5.4, 'gymHalf'], [6.6, 'gymHalf'], [5.39, 'gymPerMonth'], [6.61, 'gymPerMonth'], [8, 'gymPerMonth'],
+    [10.7, 'gymPerMonth'], [10.8, 'gymYear'], [12, 'gymYear'], [13.2, 'gymYear'], [13.3, 'gymPerMonth'],
+    [21.6, 'gymTwoYear'], [24, 'gymTwoYear'], [26.4, 'gymTwoYear'], [21.5, 'gymPerMonth'], [26.5, 'gymPerMonth'], [36, 'gymPerMonth']
+  ];
+  for (const [m, g] of cases) {
+    const x = cmpOk(gymPeriod(1000, m), { categoryId: 'gym' });
+    eq(x.group, g, m + ' 个月');
+    eq(x.metricKind, g === 'gymPerMonth' ? 'perMonth' : 'total', m + ' 个月的指标');
+  }
+  // 按天填的常见写法
+  for (const [days, g] of [[30, 'gymMonth'], [31, 'gymMonth'], [90, 'gymQuarter'], [180, 'gymHalf'], [365, 'gymYear'], [366, 'gymYear'], [730, 'gymTwoYear']]) {
+    eq(cmpOk({ type: 'period', P: 1000, u: 50, f: W2, validityDays: days }, { categoryId: 'gym' }).group, g, days + ' 天');
+  }
+});
+/*
+ * gymPerMonth 回退：8 个月卡 1200 元 → 折合每月 1200 ÷ 8 = 150 元，和全部 31 张健身期限卡比“每月多少钱”
+ *   月卡 9 张：189 99 99 99 259 99 199 159 120 → 比 150 贵：189 259 199 159 = 4
+ *   季卡 6 张 ÷ 3：89.7 76 266.7 154.3 121.3 86.7 → 贵：266.7 154.3 = 2
+ *   半年 2 张 ÷ 6：264.7 66.7 → 贵 1
+ *   年卡 12 张 ÷ 12：83.3 573.3 41.6 31.7 199 131.7 131.7 74.9 165.8 132.3 58.3 30.4 → 贵：573.3 199 165.8 = 3
+ *   两年 2 张 ÷ 24：120 74.2 → 贵 0
+ *   合计比你贵 10 张，一样 0 → share = 10 ÷ 31 = 0.3226 → 小亏
+ */
+test('gymPerMonth 回退：8 个月 1200 元 = 每月 150，10/31 → 小亏', () => {
+  const x = cmpOk(gymPeriod(1200, 8), { categoryId: 'gym' });
+  eq(x.group, 'gymPerMonth'); eq(x.metricKind, 'perMonth'); near(x.mine, 150);
+  eq(x.n, 31); eq(x.cheaperCount, 10); eq(x.equalCount, 0); eq(x.pricierCount, 21);
+  near(x.share, 10 / 31); eq(x.verdict, 'smallLoss');
+  near(x.min, 365 / 12); near(x.max, 6880 / 12);
+  ok(x.items.every((it) => /^gym(Month|Quarter|Half|Year|TwoYear)$/.test(it.group)), '只和期限卡比，不含私教');
+  near(x.items.find((it) => it.id === 'G32').metric, 800 / 3);
+  // 再加店型：商业 月 4 + 季 3 + 半年 1 + 年 6 + 两年 2 = 16 张 ≥ 4，过滤
+  const y = cmpOk(gymPeriod(1200, 8), { categoryId: 'gym', store: 'commercial' });
+  eq(y.n, 16); eq(y.filteredByStore, true);
+});
+test('健身次卡：每次 ≥ 100 元当私教，< 100 元说“普通次卡样本不够”', () => {
+  const pt = cmpOk({ type: 'count', P: 1000, paidCount: 8, giftCount: 2, u: 150, f: W1 }, { categoryId: 'gym' });   // 1000 ÷ 10 = 100 整
+  eq(pt.group, 'gymPT'); eq(pt.mine, 100);
+  for (const card of [{ type: 'count', P: 999, paidCount: 8, giftCount: 2, u: 150, f: W1 }, { type: 'count', P: 180, paidCount: 30, u: 10, f: W1 }]) {
+    const x = cmp(card, { categoryId: 'gym' });
+    eq(x.ok, true); eq(x.available, false); eq(x.reason, '普通次卡样本不够');
+  }
+});
+test('没有同类样本：理发期限卡、健身储值卡 → available:false，说明原因', () => {
+  let x = cmp({ type: 'period', P: 1000, u: 50, f: W1, validityDays: 365 }, { categoryId: 'hair' });
+  eq(x.ok, true); eq(x.available, false); eq(x.reason, '理发期限卡还没有同类样本');
+  x = cmp({ type: 'stored', P: 1000, u: 50, d: 0.8, f: W1 }, { categoryId: 'gym' });
+  eq(x.ok, true); eq(x.available, false); eq(x.reason, '健身储值卡还没有同类样本');
+  // 样本数组是空的，或组里一张都没有
+  x = cmp(Y1580, { categoryId: 'gym' }, []);
+  eq(x.ok, true); eq(x.available, false); ok(/还没有同类样本/.test(x.reason)); eq(x.group, 'gymYear');
+});
+
+test('理发储值卡：0.5～2 倍窗口含边界（P=1544 收进 3088 的 H11，P=1543 不收）', () => {
+  const a = cmpOk(hairStored(1544, undefined, 0.6), { categoryId: 'hair' });
+  ok(ids(a.items).indexOf('H11') >= 0, '3088 = 1544 × 2 在窗口里');
+  const b = cmpOk(hairStored(1543, undefined, 0.6), { categoryId: 'hair' });
+  ok(ids(b.items).indexOf('H11') < 0, '3088 > 1543 × 2 不在窗口里');
+  eq(a.n, b.n + 1);
+  // 下边界：P=1000 收进 500 的三张（手算 ④ 已核对），P=1001 不收
+  const c = cmpOk(hairStored(1001, undefined, 0.7), { categoryId: 'hair' });
+  ok(!c.items.some((it) => it.P === 500), '500 < 1001 × 0.5');
+  eq(c.n, 9);
+});
+/*
+ * 窗口不足 5 张 → 取充值金额最接近的 5 张（按 |ln(P / Pᵢ)|，并列按 id 自然顺序）
+ *   P=100：窗口 50～200 只有 H1、H19（100）→ 再取最近的：500 的 H13、H27、H48 三张并列（ln 5）→ 正好凑 5 张
+ *   P=6000：窗口 3000～12000 有 H4、H11、H30、H31 = 4 张 → 最近 5 张：
+ *          H31 6000（0）、H11 3088（ln 1.94）、H4 / H30 3000（ln 2，并列按 id：H4 在 H30 前）、H3 / H29 2000（ln 3）取 H3
+ *   P=80000、3 折：窗口 40000～160000 只有 H33 → 最近 5 张 H33、H32、H31、H11、H4（H4 和 H30 并列取 H4）
+ *          指标：0.3 0.3 0.38 0.5 0.38 → 比你贵 3、一样 2 → 4/5 = 0.8 → 大赚（正好压线）
+ */
+test('理发储值卡：窗口不足 5 张，改取充值金额最接近的 5 张（并列按 id）', () => {
+  let x = cmpOk(hairStored(100, undefined, 0.5), { categoryId: 'hair' });
+  eq(x.windowFallback, true); eq(x.n, 5);
+  deepEq(ids(x.items).slice().sort(), ['H1', 'H13', 'H19', 'H27', 'H48']);
+  x = cmpOk(hairStored(6000, undefined, 0.38), { categoryId: 'hair' });
+  eq(x.windowFallback, true); eq(x.n, 5);
+  deepEq(ids(x.items).slice().sort(), ['H11', 'H3', 'H30', 'H31', 'H4']);
+  x = cmpOk(hairStored(80000, undefined, 0.3), { categoryId: 'hair' });
+  eq(x.windowFallback, true);
+  deepEq(ids(x.items), ['H32', 'H33', 'H4', 'H31', 'H11'], '0.3 两张、0.38 两张同值按 id、再 0.5');
+  eq(x.cheaperCount, 3); eq(x.equalCount, 2); near(x.share, 0.8); eq(x.verdict, 'bigWin');
+  eq(x.few, false, '取满 5 张不算样本少');
+});
+/*
+ * 赠送和折扣叠加：充 1000 送 250、8 折 → 1000 ÷ 1250 × 0.8 = 0.64
+ *   窗口仍按实付 1000 算（500～2000），同样 12 张；比 0.64 贵：H26 0.667、H13/H28/H48 0.7、H27 0.714 = 5 张
+ *   share = 5 ÷ 12 = 0.4167 → 差不多
+ *   不送不打折：指标 1，12 张全比你便宜 → 亏了
+ */
+test('理发储值卡：赠送和折扣叠加（1000 送 250、8 折 = 0.64）；都不填按 1', () => {
+  const x = cmpOk(hairStored(1000, 250, 0.8), { categoryId: 'hair' });
+  near(x.mine, 0.64); eq(x.n, 12); eq(x.cheaperCount, 5); eq(x.equalCount, 0); near(x.share, 5 / 12); eq(x.verdict, 'even');
+  const y = cmpOk(hairStored(1000), { categoryId: 'hair' });
+  eq(y.mine, 1); eq(y.cheaperCount, 0); eq(y.verdict, 'loss');
+  // 只送不打折：1000 送 500 = 0.6667，和 H26 一样
+  const z = cmpOk(hairStored(1000, 500), { categoryId: 'hair' });
+  near(z.mine, 1000 / 1500); eq(z.equalCount, 1);
+});
+
+test('店型过滤：够 4 张用同类，不够回退全组；理发忽略店型', () => {
+  // 月卡：商业 4 张（正好够）、平价 5 张
+  let x = cmpOk(gymPeriod(150, 1), { categoryId: 'gym', store: 'commercial' });
+  eq(x.n, 4); eq(x.filteredByStore, true); eq(x.storeFallback, false); eq(x.few, true, '4 张算样本少');
+  x = cmpOk(gymPeriod(150, 1), { categoryId: 'gym', store: 'budget' });
+  eq(x.n, 5); eq(x.filteredByStore, true); eq(x.few, false);
+  // 季卡：商业 3 张、平价 3 张 → 都回退全组 6 张
+  for (const st of ['commercial', 'budget']) {
+    x = cmpOk(gymPeriod(300, 3), { categoryId: 'gym', store: st });
+    eq(x.n, 6, st); eq(x.filteredByStore, false); eq(x.storeFallback, true);
+  }
+  // 半年卡：商业 1 张 → 回退全组 2 张，样本少
+  x = cmpOk(gymPeriod(800, 6), { categoryId: 'gym', store: 'commercial' });
+  eq(x.n, 2); eq(x.storeFallback, true); eq(x.few, true);
+  // 私教都是商业：选平价 → 0 张 → 回退全组 8 张
+  x = cmpOk({ type: 'count', P: 4000, paidCount: 20, u: 300, f: W1 }, { categoryId: 'gym', store: 'budget' });
+  eq(x.n, 8); eq(x.storeFallback, true);
+  // 不选店型（null / '' / undefined）：不过滤也不回退
+  for (const st of [null, '', undefined]) {
+    x = cmpOk(Y1580, { categoryId: 'gym', store: st });
+    eq(x.n, 12); eq(x.filteredByStore, false); eq(x.storeFallback, false);
+  }
+  // 理发：店型被忽略（即使乱填）
+  for (const st of ['commercial', 'budget', 'xxx']) {
+    x = cmpOk(hairStored(1000, undefined, 0.7), { categoryId: 'hair', store: st });
+    eq(x.n, 12); eq(x.filteredByStore, false); eq(x.storeFallback, false);
+  }
+});
+
+test('5 个结论的分界（0.2 / 0.4 / 0.6 / 0.8 两侧），相等算半张', () => {
+  // 你 100 元；自造 10 张年卡：h 张 200、e 张 100、其余 50 → share = (h + 0.5e) / 10
+  const cases = [[10, 0, 1, 'bigWin'], [8, 0, 0.8, 'bigWin'], [7, 1, 0.75, 'win'], [6, 0, 0.6, 'win'], [5, 1, 0.55, 'even'],
+    [4, 0, 0.4, 'even'], [3, 1, 0.35, 'smallLoss'], [2, 0, 0.2, 'smallLoss'], [1, 1, 0.15, 'loss'], [0, 0, 0, 'loss'], [0, 10, 0.5, 'even']];
+  for (const [h, e, share, v] of cases) {
+    const prices = [];
+    for (let i = 0; i < 10; i++) prices.push(i < h ? 200 : i < h + e ? 100 : 50);
+    const x = cmpOk(gymPeriod(100, 12), { categoryId: 'gym' }, fakeYear(prices));
+    eq(x.cheaperCount, h); eq(x.equalCount, e); eq(x.pricierCount, 10 - h - e);
+    near(x.share, share); eq(x.verdict, v, 'share ' + share);
+  }
+  for (const [s, v] of [[1, 'bigWin'], [0.8, 'bigWin'], [0.7999, 'win'], [0.6, 'win'], [0.5999, 'even'], [0.4, 'even'], [0.3999, 'smallLoss'], [0.2, 'smallLoss'], [0.1999, 'loss'], [0, 'loss']]) {
+    eq(C.compareVerdict(s), v, 'share ' + s);
+  }
+  // 浮点：3/5、2/5、1/5 正好落在分界上
+  eq(C.compareVerdict(3 / 5), 'win'); eq(C.compareVerdict(2 / 5), 'even'); eq(C.compareVerdict(1 / 5), 'smallLoss'); eq(C.compareVerdict(4 / 5), 'bigWin');
+});
+test('样本少：n < 5 标 few；n = 5 不标', () => {
+  eq(cmpOk(gymPeriod(100, 12), { categoryId: 'gym' }, fakeYear([50, 60, 70, 80])).few, true);
+  eq(cmpOk(gymPeriod(100, 12), { categoryId: 'gym' }, fakeYear([50, 60, 70, 80, 90])).few, false);
+  const one = cmpOk(gymPeriod(100, 12), { categoryId: 'gym' }, fakeYear([300]));
+  eq(one.n, 1); eq(one.share, 1); eq(one.verdict, 'bigWin'); eq(one.few, true);
+});
+test('items 从低到高、同价按 id；nearest 取最接近的 3 张，并列按 id；数据不全的样本跳过', () => {
+  const s = [
+    { id: 'X10', group: 'gymYear', P: 120, months: 12 }, { id: 'X2', group: 'gymYear', P: 80, months: 12 },
+    { id: 'X3', group: 'gymYear', P: 120, months: 12 }, { id: 'X1', group: 'gymYear', P: 90, months: 12 },
+    { id: 'X4', group: 'gymYear', P: 'abc', months: 12 }, { id: 'X5', group: 'gymYear', P: -1, months: 12 }, null,
+    { id: 'X6', group: 'gymMonth', P: 100, months: 1 }
+  ];
+  const x = cmpOk(gymPeriod(100, 12), { categoryId: 'gym' }, s);
+  eq(x.n, 4, '坏数据和别的组不算');
+  deepEq(ids(x.items), ['X2', 'X1', 'X3', 'X10']);
+  deepEq(ids(x.nearest), ['X1', 'X2', 'X3'], '90 差 10 最近；80、120、120 都差 20，按 id 取 X2、X3（X10 排在后面）');
+  eq(x.min, 80); eq(x.max, 120);
+  const two = cmpOk(gymPeriod(100, 12), { categoryId: 'gym' }, fakeYear([90, 110]));
+  eq(two.nearest.length, 2, '不足 3 张时全给');
+});
+test('输入不对：报错（中文），不抛异常', () => {
+  const b = R(Y1580);
+  for (const bad of [null, undefined, {}, { type: 'period' }, 'x']) {
+    const x = C.compareCard(bad, SAMPLES, { categoryId: 'gym' });
+    eq(x.ok, false); eq(x.errors[0].field, 'before'); eq(x.errors[0].message, '还没有算账结果');
+  }
+  for (const cat of [undefined, null, '', 'beauty', 'Gym', 1]) {
+    const x = C.compareCard(b, SAMPLES, { categoryId: cat });
+    eq(x.ok, false, String(cat)); eq(x.errors[0].field, 'categoryId'); ok(/理发和健身/.test(x.errors[0].message));
+  }
+  eq(C.compareCard(b, SAMPLES).ok, false, '不传 opts');
+  for (const smp of [null, undefined, {}, 'x']) {
+    const x = C.compareCard(b, smp, { categoryId: 'gym' });
+    eq(x.ok, false); eq(x.errors[0].field, 'samples');
+  }
+  for (const st of ['xxx', 1, true]) {
+    const x = C.compareCard(b, SAMPLES, { categoryId: 'gym', store: st });
+    eq(x.ok, false, String(st)); eq(x.errors[0].field, 'store');
+  }
+  const many = C.compareCard(null, null, { categoryId: 'x' });
+  deepEq(many.errors.map((e) => e.field), ['before', 'categoryId', 'samples'], '多处错误一次报出');
+});
+test('不修改样本数组和卡片结果；同样输入结果相同', () => {
+  const copy = JSON.stringify(SAMPLES), b = R(Y1580), bCopy = JSON.stringify(b);
+  const a1 = C.compareCard(b, SAMPLES, { categoryId: 'gym', store: 'commercial' });
+  const a2 = C.compareCard(b, SAMPLES, { categoryId: 'gym', store: 'commercial' });
+  eq(JSON.stringify(SAMPLES), copy); eq(JSON.stringify(b), bCopy); deepEq(a1, a2);
+  a1.items[0].P = 1; eq(JSON.stringify(SAMPLES), copy, 'items 是拷贝，改它不影响样本');
+});
+
+// ─── 随机 / 性质 ───
+function randCompareCase() {
+  const r = rnd();
+  if (r < 0.3) return { cat: 'hair', card: { type: 'stored', P: round2(logUniform(50, 100000)), G: rnd() < 0.4 ? round2(rnd() * 1000) : 0, d: rnd() < 0.7 ? round2(0.2 + rnd() * 0.8) || 1 : 1, u: 60, f: MON1 } };
+  if (r < 0.5) return { cat: 'hair', card: { type: 'count', P: round2(logUniform(10, 2000)), paidCount: randInt(1, 30), giftCount: randInt(0, 3), u: 40, f: W1 } };
+  if (r < 0.85) return { cat: 'gym', card: { type: 'period', P: round2(logUniform(50, 10000)), u: 50, f: W2, validityDays: pick([randInt(20, 900), Math.round(pick([1, 3, 6, 12, 24]) * M)]) }, store: pick([null, 'budget', 'commercial']) };
+  return { cat: 'gym', card: { type: 'count', P: round2(logUniform(1000, 30000)), paidCount: randInt(5, 60), u: 300, f: W1 }, store: pick([null, 'budget', 'commercial']) };
+}
+test('随机 5000 张卡：share ∈ [0,1]、三个计数之和 = n、items 有序且 n 张、结论与 share 一致、few ⇔ n < 5', () => {
+  let avail = 0; const seen = new Set();
+  for (let t = 0; t < 5000; t++) {
+    const cs = randCompareCase();
+    const b = before(cs.card); if (!b.ok) continue;
+    const x = C.compareCard(b.result, SAMPLES, { categoryId: cs.cat, store: cs.store });
+    ok(x.ok, '合法输入一定 ok');
+    if (!x.available) { ok(typeof x.reason === 'string' && x.reason.length > 0); continue; }
+    avail++; seen.add(x.verdict);
+    allFinite({ mine: x.mine, share: x.share, min: x.min, max: x.max });
+    ok(x.share >= 0 && x.share <= 1, 'share ∈ [0,1]');
+    eq(x.cheaperCount + x.pricierCount + x.equalCount, x.n);
+    eq(x.items.length, x.n); near(x.share, (x.cheaperCount + 0.5 * x.equalCount) / x.n, 1e-12);
+    for (let i = 1; i < x.items.length; i++) ok(x.items[i].metric >= x.items[i - 1].metric - 1e-12, 'items 从低到高');
+    eq(x.cheaperCount, x.items.filter((it) => it.metric > x.mine && Math.abs(it.metric - x.mine) > 1e-9 * Math.max(1, x.mine)).length);
+    eq(x.verdict, C.compareVerdict(x.share)); eq(x.few, x.n < 5);
+    eq(x.min, x.items[0].metric); eq(x.max, x.items[x.n - 1].metric);
+    eq(x.nearest.length, Math.min(3, x.n));
+    ok(!(x.filteredByStore && x.storeFallback), '过滤和回退不会同时为真');
+    if (cs.cat === 'hair') { eq(x.filteredByStore, false); eq(x.storeFallback, false); }
+    if (x.group === 'hairStored') ok(x.n >= 5, '理发储值卡至少比 5 张');
+  }
+  ok(avail > 3000, '可比较样本足够多 ' + avail); eq(seen.size, 5, '5 个结论都覆盖到');
+});
+test(`指标变低（更便宜）：share 不降、结论不变差（随机 ${N_PAIRS} 组）`, () => {
+  let n = 0;
+  for (let t = 0; t < N_PAIRS; t++) {
+    const cs = randCompareCase();
+    const card2 = Object.assign({}, cs.card);
+    const k = 0.3 + rnd() * 0.69;
+    // 理发储值卡：改折扣或加赠送（不动实付，免得换了比较窗口）；其他卡：实付打折
+    if (cs.card.type === 'stored') { if (rnd() < 0.5) card2.d = (cs.card.d || 1) * k; else card2.G = (cs.card.G || 0) + cs.card.P * (1 / k - 1); }
+    else card2.P = cs.card.P * k;
+    const b1 = before(cs.card), b2 = before(card2); if (!b1.ok || !b2.ok) continue;
+    const x1 = C.compareCard(b1.result, SAMPLES, { categoryId: cs.cat, store: cs.store });
+    const x2 = C.compareCard(b2.result, SAMPLES, { categoryId: cs.cat, store: cs.store });
+    if (!x1.available || !x2.available || x1.group !== x2.group) continue;   // 私教跌破 100 元会变成“样本不够”
+    ok(x2.mine <= x1.mine + 1e-12, '指标确实变低');
+    ok(x2.share >= x1.share - 1e-12, 'share 不降');
+    ok(VERDICT_RANK[x2.verdict] <= VERDICT_RANK[x1.verdict], '结论不变差');
+    n++;
+  }
+  ok(n > N_PAIRS / 2, '有效对比足够多 ' + n);
 });
 
 // ───────────────────────── 汇总 ─────────────────────────

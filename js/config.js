@@ -8,10 +8,12 @@ window.APP_CONFIG = {
   tagline: '办卡前算账，办卡后对账',
 
   // 8 个类目：默认卡型、计量单位、快捷价格（只是输入捷径，不代表行情）
+  // live: true 的才在首页显示；其他 6 类配置保留，留到决赛再上线。
+  // 理发、健身的快捷价格参考 资料/kimi-6、kimi-7 的真实样本。
   categories: [
-    { id: 'hair',    icon: '💇', name: '理发',       type: 'stored', unit: '剪一次',   unitShort: '次', prices: [20, 30, 50, 100, 160] },
+    { id: 'hair',    icon: '💇', name: '理发',       live: true, type: 'stored', unit: '剪一次',   unitShort: '次', prices: [15, 30, 40, 60, 90, 130] },
     { id: 'beauty',  icon: '💅', name: '美容美甲',   type: 'stored', unit: '做一次',   unitShort: '次', prices: [50, 100, 200, 400] },
-    { id: 'gym',     icon: '🏋️', name: '健身',       type: 'period', unit: '去一次',   unitShort: '次', prices: [15, 25, 50, 100], prices2: { label: '私教', values: [200, 300, 500] } },
+    { id: 'gym',     icon: '🏋️', name: '健身',       live: true, type: 'period', unit: '去一次',   unitShort: '次', prices: [10, 20, 30, 50, 100], prices2: { label: '私教一节', values: [200, 300, 400, 600] } },
     { id: 'yoga',    icon: '🧘', name: '瑜伽普拉提', type: 'count',  unit: '上一节',   unitShort: '节', prices: [80, 150, 250, 400, 600] },
     { id: 'swim',    icon: '🏊', name: '游泳',       type: 'count',  unit: '游一次',   unitShort: '次', prices: [30, 40, 60, 90] },
     { id: 'carwash', icon: '🚗', name: '洗车',       type: 'stored', unit: '洗一次',   unitShort: '次', prices: [15, 30, 45, 60] },
@@ -99,13 +101,102 @@ window.APP_CONFIG = {
     laundry: '特殊面料、去渍、上门取送',
     class: '材料费、考级费、服装（一学期一交的，平摊到每节）'
   },
+  // ── 已上线的两类：每行业 2 道大白话选择题（分值用户 2026-12-02 确认，规则见 docs/评分表.md v3） ──
+  // 选项上不显示分值，免得影响判断；分值只在结果页明细里出现。
+  shopQuestions: {
+    hair: [
+      { key: 'barber', title: '你和这位理发师', options: [
+        { key: 'years',  label: '剪了好几年，懂我', points: 15 },
+        { key: 'fewx',   label: '剪过一两次，还行', points: 0 },
+        { key: 'first',  label: '第一次见', points: 0 },
+        { key: 'hat',    label: '上次剪完想戴帽子', points: -15 }
+      ] },
+      { key: 'seat', title: '坐下以后', options: [
+        { key: 'quiet',  label: '安静剪完', points: 10 },
+        { key: 'ask',    label: '问了一句要不要烫', points: 0 },
+        { key: 'push',   label: '从洗头推到结账', points: -10 }
+      ] }
+    ],
+    gym: [
+      { key: 'rack', title: '晚上 8 点的深蹲架', options: [
+        { key: 'free',   label: '随便用', points: 15 },
+        { key: 'wait',   label: '等一会儿', points: 0 },
+        { key: 'queue',  label: '排队像食堂打饭', points: -15 }
+      ] },
+      { key: 'coach', title: '教练对你', options: [
+        { key: 'none',   label: '没人打扰', points: 10 },
+        { key: 'ask',    label: '偶尔问一句私教', points: 0 },
+        { key: 'follow', label: '从进门跟到更衣室', points: -10 }
+      ] }
+    ]
+  },
+
+  // 通勤：4 个大白话按钮，min 是传给 calc 的代表分钟（落在对应门槛内），也可以自己填分钟
+  commuteOptions: [
+    { label: '🚶 下楼就到', sub: '10 分钟内', min: 5 },
+    { label: '🚲 骑车一会儿', sub: '20 分钟内', min: 15 },
+    { label: '🚇 要坐地铁／开车', sub: '40 分钟内', min: 30 },
+    { label: '🗺️ 跨半个城', sub: '更远', min: 60 }
+  ],
   commuteQuick: [5, 10, 15, 20, 30, 45, 60],
-  commuteHint: '按单程算，堵车、等车都算进去；上门取送填 0。路费请算进下面的“额外花费”。',
+  commuteHint: '按单程算，堵车、等车都算进去。路费请算进下面的“额外花费”。',
+
+  // 7 档（key 由 calc.js 给出）
   scoreTiers: {
-    great: { name: '这卡值', range: '60 分以上' },
-    ok:    { name: '还行', range: '30 – 59 分' },
-    think: { name: '再想想', range: '0 – 29 分' },
-    no:    { name: '先别办', range: '负分' }
+    master: { emoji: '🏆', name: '这卡办得明白', range: '70 分以上', line: '账算清了、路不远、坑都躲开了。' },
+    rich:   { emoji: '🤑', name: '赚麻了卡', range: '55 – 69 分', line: '每去一次都在赚，商家可能比你还心疼。' },
+    tasty:  { emoji: '😋', name: '真香卡', range: '40 – 54 分', line: '去得勤、离得近，这卡确实划算。' },
+    small:  { emoji: '🙂', name: '小赚卡', range: '20 – 39 分', line: '整体还算划算，图个方便。' },
+    meh:    { emoji: '😐', name: '白忙卡', range: '0 – 19 分', line: '好的坏的抵一抵，办不办差别不大。' },
+    lose:   { emoji: '🫠', name: '亏一点卡', range: '能回本但负分', line: '钱能回本，但路程、额外花费或店里的体验把分拉成了负数。' },
+    blood:  { emoji: '🩸', name: '血亏卡', range: '回不了本', line: '按你去的次数，这钱有一截会留在店里。' }
+  },
+  tierOrder: ['master', 'rich', 'tasty', 'small', 'meh', 'lose', 'blood'],
+
+  // 把钱和时间换成生活里的东西（结果页一句话；单价写在页面上）
+  equivalents: {
+    loss: { item: '烤肠', unit: '根', price: 5, tpl: '按你的频率坚持到底，比每次现付多花 {money} 元，够买 {n} 根烤肠（按 5 元一根算）' },
+    save: { item: '奶茶', unit: '杯', price: 15, tpl: '按你的频率坚持到底，比每次现付省 {money} 元，够喝 {n} 杯奶茶（按 15 元一杯算）' },
+    road: { minutes: 45, tpl: '用完这张卡，路上来回一共 {hours}，够刷完 {n} 集电视剧（按一集 45 分钟算）' }
+  },
+
+  // ── 横向比较：和同类真实卡比价格（样本在 js/samples.js，计算在 calc.js 的 compareCard） ──
+  storeTypes: [
+    { key: 'budget', label: '🏘️ 平价社区健身房', sub: '社区、公益、市民健身驿站' },
+    { key: 'commercial', label: '🏢 商业健身房', sub: '连锁、24 小时、综合馆' }
+  ],
+  compareVerdicts: {
+    bigWin:    { emoji: '🎉', name: '大赚', line: '在同类卡里，几乎是最便宜的一档。' },
+    win:       { emoji: '👍', name: '赚了', line: '在同类卡里偏便宜。' },
+    even:      { emoji: '🤝', name: '差不多', line: '在同类卡里不贵也不便宜。' },
+    smallLoss: { emoji: '😬', name: '小亏', line: '在同类卡里偏贵。' },
+    loss:      { emoji: '💸', name: '亏了', line: '在同类卡里，几乎是最贵的一档。' }
+  },
+  compareGroups: {
+    hairStored: '充值金额差不多的理发储值卡',
+    hairCount: '理发次卡',
+    gymMonth: '健身月卡', gymQuarter: '健身季卡', gymHalf: '健身半年卡', gymYear: '健身年卡', gymTwoYear: '健身两年卡',
+    gymPerMonth: '健身期限卡（折合每月）',
+    gymPT: '私教课包'
+  },
+  compareNote: '样本来自新闻报道、投诉平台、法院案例和门店价目，是我们收集到的真实卡，不代表全国行情，也不表示现在还能按这个价办。页面不显示店名。',
+
+  // 结果卡片上的一句点评：按情况触发，最多显示 2 句（行业那句来自真实案例，写成“有人遇到过”）
+  quips: {
+    far: '卡办在远处，最后用不完的往往不是钱，是腿。',
+    near: '近就是最大的优惠。',
+    extraHalf: '卡里的钱是门票，店里的钱才是主菜。',
+    longCard: '这卡比很多手机都活得久。',
+    hair: [
+      '进理发店是一场豪赌，这张卡是赌注。',
+      '有人遇到过：过年前两周，旧会员卡突然不能用了，新办的卡倒可以。',
+      '有人遇到过：店换了老板，要再充一笔才能接着按会员价剪。'
+    ],
+    gym: [
+      '卡在包里不会自己练。',
+      '有人遇到过：“就差你这一单业绩”——私教课先别急着买。',
+      '有人遇到过：店换了名字，剩下的私教课要再交钱才能上。'
+    ]
   },
   scoreNote: '从 0 分起算：好的加分，差的扣分。分值是我们定的取舍，不是调查测出来的，所以每一条加减都列出来了。这是“这张卡对你值不值”的分，不是给商家打分。',
   scoreCapNote: '回不了本的卡，总分最高 −1 分：店再好，回不了本也不该办。',

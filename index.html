@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>这卡办得值不值</title>
-<link rel="stylesheet" href="css/style.css?v=10">
+<link rel="stylesheet" href="css/style.css?v=12">
 </head>
 <body>
 <header class="top">
@@ -18,9 +18,13 @@
 <main>
   <!-- 第 1 屏：选类目 -->
   <section id="screen-cat" class="screen">
-    <p class="lead">商家在推销预付卡？先花 1 分钟算一下。</p>
+    <div class="hero">
+      <p class="hero-title">店员在推办卡？<br>先花 1 分钟算一下。</p>
+      <p class="hero-sub">办卡前算账，办卡后对账。只用你自己填的数字，不联网、不记店名。</p>
+    </div>
     <h2>办的是哪一类？</h2>
     <div id="cat-grid" class="grid"></div>
+    <p class="hint soon">美甲、游泳、瑜伽、洗车、洗衣、培训课……正在做，下一版上线。</p>
   </section>
 
   <!-- 第 2 屏：填卡 -->
@@ -81,11 +85,16 @@
       <p class="hint" id="freq-hint"></p>
     </div>
 
+    <div class="field" id="store-field" hidden>
+      <label>这是哪类健身房？<small class="hint">（选填，用来和同类店比价）</small></label>
+      <div id="store-chips" class="chips commute"></div>
+    </div>
+
     <div class="field shop">
       <h2>这家店怎么样？<small>（选填，用来打分）</small></h2>
-      <label for="in-commute">单程路上几分钟</label>
-      <input id="in-commute" inputmode="decimal" autocomplete="off" class="short" placeholder="分钟">
-      <div id="commute-quick" class="chips"></div>
+      <label>去一趟要多久</label>
+      <div id="commute-quick" class="chips commute"></div>
+      <div class="row">或者自己填：单程 <input id="in-commute" inputmode="decimal" autocomplete="off" class="short" placeholder="分钟"> 分钟</div>
       <p class="hint" id="commute-hint"></p>
       <label for="in-extra">每去一次，卡钱以外还要多花多少（元）</label>
       <input id="in-extra" inputmode="decimal" autocomplete="off" class="short" placeholder="没有就空着">
@@ -129,9 +138,10 @@
   </section>
 </main>
 
-<script src="js/calc.js?v=10"></script>
-<script src="js/config.js?v=10"></script>
-<script src="js/store.js?v=10"></script>
-<script src="js/app.js?v=10"></script>
+<script src="js/calc.js?v=12"></script>
+<script src="js/config.js?v=12"></script>
+<script src="js/samples.js?v=12"></script>
+<script src="js/store.js?v=12"></script>
+<script src="js/app.js?v=12"></script>
 </body>
 </html>
